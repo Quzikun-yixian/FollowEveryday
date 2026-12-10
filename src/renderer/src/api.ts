@@ -5,7 +5,9 @@ import type {
   Goal,
   Project,
   ProjectFileStats,
-  Report
+  Report,
+  SkillGrowthEvent,
+  SkillTree
 } from '../../shared/types'
 import { mockApi } from './mock/api'
 import { isDemoMode } from './demoMode'
@@ -61,7 +63,16 @@ const desktopApi = {
 
   onReportToken: (cb: (e: StreamEvent) => void): (() => void) => f().onReportToken(cb),
   onReportDone: (cb: (e: StreamEvent) => void): (() => void) => f().onReportDone(cb),
-  onReportError: (cb: (e: StreamEvent) => void): (() => void) => f().onReportError(cb)
+  onReportError: (cb: (e: StreamEvent) => void): (() => void) => f().onReportError(cb),
+
+  // 技能树
+  getSkillTree: (): Promise<SkillTree> => f().getSkillTree(),
+  regrowSkillTree: (): Promise<SkillTree> => f().regrowSkillTree(),
+  reorganizeSkillTree: (): Promise<SkillTree> => f().reorganizeSkillTree(),
+  moveSkill: (id: string, parentId: string | null): Promise<SkillTree> => f().moveSkill(id, parentId),
+  updateSkill: (id: string, patch: { name?: string; archived?: boolean }): Promise<SkillTree> =>
+    f().updateSkill(id, patch),
+  onSkillsGrown: (cb: (e: SkillGrowthEvent) => void): (() => void) => f().onSkillsGrown(cb)
 }
 
 type DesktopApi = typeof desktopApi

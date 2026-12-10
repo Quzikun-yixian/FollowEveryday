@@ -15,6 +15,8 @@ import type {
   ProjectFileStats,
   Report,
   Settings,
+  SkillGrowthEvent,
+  SkillTree,
   StreakInfo,
   TemplateId,
   Turn
@@ -23,6 +25,7 @@ import { AGENT_LABELS, TEMPLATE_LABELS } from '../../../shared/types'
 import { SYSTEM_PROMPT, TEMPLATE_INSTRUCTIONS } from '../../../shared/prompts'
 import type { StreamEvent } from '../api'
 import { addDays, fmtDate, parseDate } from '../util'
+import * as skills from './skills'
 import {
   AGENT_NAMES,
   DEMO_GOALS,
@@ -62,6 +65,7 @@ let settings: Settings = demoSettings()
 let projects: Project[] = DEMO_PROJECTS.map((p) => ({ ...p }))
 let goals: Goal[] = DEMO_GOALS.map((g) => ({ ...g }))
 let reports: Report[] = [...demo.reports]
+skills.setReportSource(() => reports)
 
 // ---------------------------------------------------------------- 基础工具
 
@@ -451,6 +455,9 @@ export const mockApi = {
         model: 'demo'
       }
       reports.push(report)
+      // 日报落地后，技能树上对应的叶子也会长个儿——稍等一下再提示，避免和"已存入时间线"叠在一起
+      const growth = skills.growthFor(report, reports)
+      setTimeout(() => skills.emitSkillsGrown(growth), 900)
       return report
     })
     return reqId
@@ -560,5 +567,14 @@ export const mockApi = {
   // 流式事件
   onReportToken: (cb: Handler): (() => void) => on('token', cb),
   onReportDone: (cb: Handler): (() => void) => on('done', cb),
-  onReportError: (cb: Handler): (() => void) => on('error', cb)
+  onReportError: (cb: Handler): (() => void) => on('error', cb),
+
+  // 技能树（规则派生，见 ./skills）
+  getSkillTree: (): Promise<SkillTree> => skills.getSkillTree(),
+  regrowSkillTree: (): Promise<SkillTree> => skills.regrowSkillTree(),
+  reorganizeSkillTree: (): Promise<SkillTree> => skills.reorganizeSkillTree(),
+  moveSkill: (id: string, parentId: string | null): Promise<SkillTree> => skills.moveSkill(id, parentId),
+  updateSkill: (id: string, patch: { name?: string; archived?: boolean }): Promise<SkillTree> =>
+    skills.updateSkill(id, patch),
+  onSkillsGrown: (cb: (e: SkillGrowthEvent) => void): (() => void) => skills.onSkillsGrown(cb)
 }

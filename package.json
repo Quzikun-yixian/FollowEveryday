@@ -1,7 +1,7 @@
 {
   "name": "followeveryday",
   "productName": "每日迹 FollowEveryday",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "AI 时代的每日留痕机：自动汇聚本地 AI 对话与文件变化，一键生成昨日日报",
   "main": "./out/main/index.js",
   "author": "FollowEveryday",

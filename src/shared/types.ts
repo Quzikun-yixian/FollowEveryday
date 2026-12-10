@@ -212,3 +212,107 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   weekly: '每周回顾',
   custom: '自定义'
 }
+
+// ---------- 技能树 ----------
+
+/** 1 种子 → 5 参天，由实践次数 xp 决定 */
+export type SkillLevel = 1 | 2 | 3 | 4 | 5
+
+export interface SkillEvidence {
+  reportId: string
+  date: string
+  /** 日报里支撑这次生长的那句话 */
+  text: string
+}
+
+export interface SkillNode {
+  id: string
+  name: string
+  /** 上级节点；null 表示根（一个领域） */
+  parentId: string | null
+  /** 实践次数 */
+  xp: number
+  /** AI 的一句话说明：这个技能是什么 / 为什么长在这里 */
+  note?: string
+  /** 合并进来的其它叫法，用于识别同义重复 */
+  aliases?: string[]
+  /** 第一次出现的日子（YYYY-MM-DD） */
+  born: string
+  evidence: SkillEvidence[]
+  /** 修剪后保留在数据里，但不再展示 */
+  archived?: boolean
+}
+
+/** 串：from 是 to 的基础/前置；并：两者互相配合、并行推进 */
+export type SkillLinkKind = 'series' | 'parallel'
+
+export interface SkillLink {
+  id: string
+  from: string
+  to: string
+  kind: SkillLinkKind
+  note?: string
+  createdAt: number
+}
+
+/** 一次生长（一篇日报，或重新培育时的一个小批次） */
+export interface GrowthEntry {
+  id: string
+  /** 对应日报的日期 */
+  date: string
+  reportIds: string[]
+  sprouted: string[]
+  grown: string[]
+  linked: number
+  /** 给用户看的一句话 */
+  summary: string
+  at: number
+}
+
+export interface SkillTree {
+  nodes: SkillNode[]
+  links: SkillLink[]
+  /** 生长记录，新的在前 */
+  log: GrowthEntry[]
+  appliedReportIds: string[]
+  updatedAt: number
+}
+
+/** AI 返回的一组"栽培操作"：在已有树上长一长、发新芽、连关系、挪位置、并重复 */
+export interface SkillOps {
+  grow: { nodeId: string; evidence: string; note?: string }[]
+  sprout: { name: string; parentId: string | null; evidence: string; note?: string }[]
+  link: { from: string; to: string; kind: SkillLinkKind; note?: string }[]
+  move: { nodeId: string; parentId: string; reason?: string }[]
+  merge: { fromId: string; intoId: string; reason?: string }[]
+  summary: string
+}
+
+/** 一篇日报处理完后通知界面 */
+export interface SkillGrowthEvent {
+  summary: string
+  sprouted: number
+  grown: number
+  linked: number
+}
+
+export const SKILL_LEVELS: { level: SkillLevel; name: string; min: number }[] = [
+  { level: 1, name: '种子', min: 1 },
+  { level: 2, name: '嫩芽', min: 2 },
+  { level: 3, name: '新枝', min: 4 },
+  { level: 4, name: '繁茂', min: 7 },
+  { level: 5, name: '参天', min: 12 }
+]
+
+/** 树的最大层数：1 领域 → 2 方向 → 3 技能 → 4 细分 */
+export const SKILL_MAX_DEPTH = 4
+
+export function skillLevel(xp: number): SkillLevel {
+  let level: SkillLevel = 1
+  for (const l of SKILL_LEVELS) if (xp >= l.min) level = l.level
+  return level
+}
+
+export function skillLevelName(xp: number): string {
+  return SKILL_LEVELS.find((l) => l.level === skillLevel(xp))!.name
+}

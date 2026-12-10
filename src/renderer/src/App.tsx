@@ -1,17 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { BookMarked, CalendarDays, Check, ChevronRight, CircleAlert, Flame, FolderOpen, Layers, Settings2, Sunrise, Target } from 'lucide-react'
+import { BookMarked, CalendarDays, Check, ChevronRight, CircleAlert, Flame, FolderOpen, Layers, Settings2, Sprout, Sunrise, Target } from 'lucide-react'
 import type { AppState } from '../../shared/types'
 import { api } from './api'
 import Home from './pages/Home'
 import Timeline from './pages/Timeline'
 import Projects from './pages/Projects'
 import Knowledge from './pages/Knowledge'
+import SkillTree from './pages/SkillTree'
 import Goals from './pages/Goals'
 import Settings from './pages/Settings'
 import brandMark from '../../../build/icon.png'
 import { addDays, cnDate, fmtDate } from './util'
 
-export type PageId = 'home' | 'timeline' | 'projects' | 'knowledge' | 'goals' | 'settings'
+export type PageId = 'home' | 'timeline' | 'projects' | 'knowledge' | 'skills' | 'goals' | 'settings'
 
 export interface Toast {
   id: number
@@ -39,6 +40,7 @@ const NAV: Record<PageId, {label: string; icon: typeof Sunrise}> = {
   timeline: { label: '时间线', icon: CalendarDays },
   projects: { label: '工作文件夹', icon: FolderOpen },
   knowledge: { label: '知识库', icon: BookMarked },
+  skills: { label: '技能树', icon: Sprout },
   goals: { label: '目标跟进', icon: Target },
   settings: { label: '设置', icon: Settings2 }
 }
@@ -65,6 +67,9 @@ export default function App() {
     setToasts((t) => [...t, { id, msg, kind }])
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
   }, [])
+
+  // 日报落地后技能树会长一点：不管停在哪一页，都轻轻提示一句
+  useEffect(() => api.onSkillsGrown((e) => toast(`技能树：${e.summary}`)), [toast])
 
   const ctxValue = useMemo<AppContextValue>(
     () => ({ appState, refresh, toast, go: setPage }),
@@ -99,7 +104,7 @@ export default function App() {
               {navButton('home')}{navButton('timeline')}
             </div>
             <div className="nav-group"><span className="nav-caption">整理与跟进</span>
-              {navButton('projects')}{navButton('knowledge')}{navButton('goals')}
+              {navButton('projects')}{navButton('knowledge')}{navButton('skills')}{navButton('goals')}
             </div>
           </nav>
           {streak && <section className="streak-card">
@@ -148,6 +153,8 @@ export default function App() {
         return <Projects />
       case 'knowledge':
         return <Knowledge />
+      case 'skills':
+        return <SkillTree />
       case 'goals':
         return <Goals />
       case 'settings':

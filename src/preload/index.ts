@@ -48,6 +48,18 @@ const api = {
   openDataDir: () => ipcRenderer.invoke('shell:openDataDir'),
   openPath: (p: string) => ipcRenderer.invoke('shell:openPath', p),
 
+  // 技能树
+  getSkillTree: () => ipcRenderer.invoke('skills:get'),
+  regrowSkillTree: () => ipcRenderer.invoke('skills:regrow'),
+  reorganizeSkillTree: () => ipcRenderer.invoke('skills:reorganize'),
+  moveSkill: (id: string, parentId: string | null) => ipcRenderer.invoke('skills:move', { id, parentId }),
+  updateSkill: (id: string, patch: unknown) => ipcRenderer.invoke('skills:update', { id, patch }),
+  onSkillsGrown: (cb: (e: unknown) => void) => {
+    const handler = (_e: IpcRendererEvent, data: unknown) => cb(data)
+    ipcRenderer.on('skills:grown', handler)
+    return () => ipcRenderer.removeListener('skills:grown', handler)
+  },
+
   // 流式事件
   onReportToken: (cb: (e: ReportStreamEvent) => void) => {
     const handler = (_e: IpcRendererEvent, data: ReportStreamEvent) => cb(data)

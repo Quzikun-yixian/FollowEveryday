@@ -7,6 +7,7 @@ import { state } from './state'
 import { collectDay, quickActivity, trimScanForPreview } from './collectors'
 import { collectProjectFiles } from './collectors/files'
 import { generateDaily, generateWeekly } from './generator'
+import { registerSkillIpc, growAfterReport } from './skills'
 import { testConnection } from './ai/client'
 import { SYSTEM_PROMPT, TEMPLATE_INSTRUCTIONS } from './ai/prompts'
 import { dayRange, fmtDate } from './util'
@@ -67,6 +68,8 @@ export function registerIpc(): void {
         onToken: (token) => send('report:token', { reqId, token })
       })
       send('report:done', { reqId, report })
+      // 日报落地后让技能树长一点：不拖住"已存入时间线"的反馈，长完再单独通知
+      growAfterReport(report, (event) => send('skills:grown', event))
     } catch (err) {
       send('report:error', { reqId, message: err instanceof Error ? err.message : String(err) })
     } finally {
@@ -183,4 +186,7 @@ export function registerIpc(): void {
   ipcMain.handle('shell:openPath', (_e, p: string) => {
     if (typeof p === 'string' && path.isAbsolute(p)) return shell.openPath(p)
   })
+
+  // ---- 技能树 ----
+  registerSkillIpc()
 }
