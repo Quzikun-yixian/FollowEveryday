@@ -27,6 +27,9 @@ export default function SkillTree() {
   const [sproutIds, setSproutIds] = useState<Set<string>>(new Set())
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set())
   const [centerReq, setCenterReq] = useState<{ id: string; token: number } | null>(null)
+  /** 还有多少篇日报在排队等着种 */
+  const [pending, setPending] = useState(0)
+  const [lastError, setLastError] = useState<string | null>(null)
   const prevRef = useRef<SkillTreeData | null>(null)
   const tokenRef = useRef(0)
   const flashTimer = useRef<number | undefined>(undefined)
@@ -44,7 +47,10 @@ export default function SkillTree() {
 
   const load = useCallback(async () => {
     try {
-      applyTree(await api.getSkillTree())
+      const t = await api.getSkillTree()
+      setPending(t.pendingReports ?? 0)
+      if (t.pendingReports) setLastError(null)
+      applyTree(t)
     } catch (e) {
       toast(`读取技能树失败：${fail(e)}`, 'err')
     } finally {
@@ -56,16 +62,28 @@ export default function SkillTree() {
     void load()
   }, [load])
 
-  // 日报落地后 App 层已经提示过一句，这里只负责把树刷新、让新芽长出来
+  // 日报落地或补种出一批后刷新：App 层负责提示，这里更新排队数、错误和树本身
   useEffect(
     () =>
-      api.onSkillsGrown(() => {
+      api.onSkillsGrown((e) => {
+        if (e.error) setLastError(e.error)
+        if (typeof e.pending === 'number') setPending(e.pending)
         api.getSkillTree()
-          .then(applyTree)
-          .catch((e) => toast(`刷新技能树失败：${fail(e)}`, 'err'))
+          .then((t) => {
+            setPending(t.pendingReports ?? 0)
+            applyTree(t)
+          })
+          .catch((err) => toast(`刷新技能树失败：${fail(err)}`, 'err'))
       }),
     [applyTree, toast]
   )
+
+  // 还有日报在排队时定时来看一眼：慢模型一批要一两分钟，事件万一丢了也能自己恢复
+  useEffect(() => {
+    if (pending <= 0) return
+    const id = window.setInterval(() => void load(), 15000)
+    return () => window.clearInterval(id)
+  }, [pending, load])
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), [])
 
@@ -200,6 +218,12 @@ export default function SkillTree() {
         )}
       </header>
 
+      {pending > 0 && !empty && (
+        <div className="st-pending" role="status">
+          <LoaderCircle className="spin" size={14} /> 还有 {pending} 篇旧日报在补种，树会接着长
+        </div>
+      )}
+
       {!tree ? (
         loaded ? (
           <div className="empty-state">
@@ -213,6 +237,23 @@ export default function SkillTree() {
         ) : (
           <div className="loading">正在描绘这棵树…</div>
         )
+      ) : empty && pending > 0 ? (
+        <div className="empty-state" role="status" aria-live="polite">
+          <LoaderCircle className="spin" size={28} />
+          <h3>正在种第一棵树</h3>
+          <p>还有 {pending} 篇日报等着长到树上。慢一些的模型一批要一两分钟，可以先去忙别的，长出来会提示你。</p>
+        </div>
+      ) : empty && lastError ? (
+        <div className="empty-state">
+          <Sprout size={28} />
+          <h3>这次没能长出来</h3>
+          <p>
+            原因：{lastError}。点一下重试，或者稍后再进这一页，会自动接着种。
+          </p>
+          <button className="btn btn-primary" onClick={() => void load()}>
+            重试
+          </button>
+        </div>
       ) : empty ? (
         <div className="empty-state">
           <Sprout size={28} />

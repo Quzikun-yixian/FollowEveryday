@@ -16,6 +16,21 @@
 
 .st-stage { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 
+/* 还有旧日报在补种时的提示条 */
+.st-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 16px;
+  padding: 8px 14px;
+  border: 1px solid #e6cba6;
+  border-radius: 8px;
+  background: #fdf7ea;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.st-pending svg { color: var(--accent); flex: none; }
+
 .st-canvas {
   position: relative;
   height: clamp(460px, calc(100vh - 277px), 820px);

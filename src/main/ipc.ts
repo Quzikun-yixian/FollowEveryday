@@ -136,7 +136,6 @@ export function registerIpc(): void {
       '<!-- ',
       `每日迹 FollowEveryday · ${report.date} · ${TEMPLATE_LABELS[report.template]}`,
       `生成时间：${new Date(report.createdAt).toLocaleString('zh-CN')}`,
-      `数据来源：${report.stats.agents.join(' / ') || '无'} · ${report.stats.conversations} 个会话 · ${report.stats.files} 个文件变化 · ${report.stats.commits} 次提交`,
       '-->',
       ''
     ].join('\n')

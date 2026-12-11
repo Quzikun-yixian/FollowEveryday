@@ -419,7 +419,7 @@ export default function Settings() {
         )}
       </section>
 
-      <footer className="about">每日迹 FollowEveryday v1.1.0</footer>
+      <footer className="about">每日迹 FollowEveryday v1.1.1</footer>
     </div>
   )
 }

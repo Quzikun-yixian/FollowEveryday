@@ -33,8 +33,7 @@ function normalizeKnowledge(raw: Record<string, unknown> | null): ExtractedKnowl
     problems: strArr(raw?.problems).slice(0, 8),
     mood: typeof raw?.mood === 'string' ? raw.mood.slice(0, 20) : '',
     energy,
-    goals,
-    tomorrowFocus: typeof raw?.tomorrowFocus === 'string' ? raw.tomorrowFocus.slice(0, 120) : ''
+    goals
   }
 }
 

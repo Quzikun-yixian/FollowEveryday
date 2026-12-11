@@ -117,7 +117,6 @@ export interface ExtractedKnowledge {
   mood: string
   energy: 'high' | 'mid' | 'low'
   goals: { goalId: string; progress: string }[]
-  tomorrowFocus: string
 }
 
 export interface Report {
@@ -276,6 +275,8 @@ export interface SkillTree {
   log: GrowthEntry[]
   appliedReportIds: string[]
   updatedAt: number
+  /** 还没种到树上的日报篇数（读取时现算，不落盘） */
+  pendingReports?: number
 }
 
 /** AI 返回的一组"栽培操作"：在已有树上长一长、发新芽、连关系、挪位置、并重复 */
@@ -288,12 +289,16 @@ export interface SkillOps {
   summary: string
 }
 
-/** 一篇日报处理完后通知界面 */
+/** 一篇日报（或一个补种批次）处理完后通知界面 */
 export interface SkillGrowthEvent {
   summary: string
   sprouted: number
   grown: number
   linked: number
+  /** 这次没长出来时的原因；有值代表失败，之后进来会自动重试 */
+  error?: string
+  /** 处理完这一批后，还剩多少篇日报没种 */
+  pending?: number
 }
 
 export const SKILL_LEVELS: { level: SkillLevel; name: string; min: number }[] = [

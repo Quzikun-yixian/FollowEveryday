@@ -5,6 +5,8 @@
 // - 串（基础/前置）与并（并行/协同）是跨分支的边，单独存，不参与树的层级
 // - AI 的输出一律当作"建议"：经过校验（存在性、层数、成环、数量上限）才落到树上
 import { randomUUID } from 'crypto'
+import { promises as fs } from 'fs'
+import * as path from 'path'
 import { ipcMain, type WebContents } from 'electron'
 import type {
   GrowthEntry,
@@ -19,7 +21,7 @@ import { SKILL_MAX_DEPTH, skillLevel } from '../shared/types'
 import { streamChat } from './ai/client'
 import { state } from './state'
 import { JsonStore } from './store'
-import { clip, extractJson, fmtDate } from './util'
+import { clip, fmtDate } from './util'
 
 type Notify = (e: SkillGrowthEvent) => void
 interface ApplyResult {
@@ -217,7 +219,7 @@ function reportMaterial(r: Report, withBody: boolean): string {
   if (k?.tags?.length) lines.push(`- 标签：${k.tags.join('、')}`)
   if (k?.accomplishments?.length) lines.push(`- 做成了什么：\n${k.accomplishments.map((a) => `  - ${clip(a, 160)}`).join('\n')}`)
   if (k?.problems?.length) lines.push(`- 遇到的问题：${k.problems.map((p) => clip(p, 80)).join('；')}`)
-  if (withBody) lines.push(`- 日报节选：\n"""\n${clip(r.content, 1800)}\n"""`)
+  if (withBody) lines.push(`- 日报节选：\n"""\n${clip(r.content, 1200)}\n"""`)
   else lines.push(`- 标题：${clip(r.title, 60)}`)
   return lines.join('\n')
 }
@@ -300,19 +302,63 @@ function normalizeOps(raw: Record<string, unknown>): SkillOps {
   return ops
 }
 
+/** 从模型输出里抠出第一个能解析的 JSON 对象：容忍前后的思考文字、代码围栏和尾随说明 */
+function parseOps(text: string): SkillOps | null {
+  const t = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const fromFence = fence ? tryParse(fence[1]) : null
+  return fromFence ?? tryParse(t)
+}
+
+function tryParse(s: string): SkillOps | null {
+  for (let start = s.indexOf('{'); start !== -1; start = s.indexOf('{', start + 1)) {
+    const end = matchBrace(s, start)
+    if (end === -1) continue
+    try {
+      return normalizeOps(JSON.parse(s.slice(start, end + 1)) as Record<string, unknown>)
+    } catch {
+      /* 这个左括号不是起点，试下一个 */
+    }
+  }
+  return null
+}
+
+/** 找到与 start 处左括号配对的右括号（跳过字符串里的括号） */
+function matchBrace(s: string, start: number): number {
+  let depth = 0
+  let inStr = false
+  let esc = false
+  for (let i = start; i < s.length; i++) {
+    const c = s[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') inStr = true
+    else if (c === '{') depth++
+    else if (c === '}') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
 async function askGardener(system: string, user: string): Promise<SkillOps | null> {
   const settings = await state.getSettings()
   if (!settings.ai.apiKey) return null
+  // 带思考的慢模型一次要两三分钟，超时给足；失败就抛出去，由调用方交代
   const text = await streamChat({
     ai: { ...settings.ai, temperature: 0.3 },
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: user }
     ],
-    timeoutMs: 120_000
+    timeoutMs: 300_000
   })
-  const raw = extractJson(text)
-  return raw ? normalizeOps(raw) : null
+  return parseOps(text)
 }
 
 /** 把 AI 的"栽培操作"落到树上。所有非法操作都会被静默丢弃，不会弄坏树。 */
@@ -501,76 +547,104 @@ export async function getSkillTree(): Promise<SkillTree> {
   return sanitizeTree(await getStore().load())
 }
 
-/** 把一批还没种过的日报交给 AI，落成树上的变化 */
-async function growBatch(reports: Report[], notify?: Notify): Promise<SkillGrowthEvent | null> {
+/** 还没种到树上的日报，按时间先后排好 */
+async function unappliedReports(tree: SkillTree): Promise<Report[]> {
+  return (await state.listReports())
+    .filter((r) => r.template !== 'weekly' && !tree.appliedReportIds.includes(r.id))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
+}
+
+/** 出错时留一行记录：安装包里看不到控制台，排查全靠它 */
+async function logFailure(scene: string, e: unknown): Promise<void> {
+  const msg = e instanceof Error ? e.message : String(e)
+  console.log(`[skills] ${scene}失败：`, msg)
+  try {
+    await fs.appendFile(path.join(state.dataDir, 'skills.log'), `${new Date().toISOString()} ${scene}失败：${msg.slice(0, 300)}\n`, 'utf8')
+  } catch {
+    /* 日志写不进去就算了 */
+  }
+}
+
+/** 把一批还没种过的日报交给 AI，落成树上的变化。成功返回种下的篇数；失败就抛错且不标记，下次进来会重试 */
+async function growBatch(reports: Report[], notify?: Notify): Promise<number> {
   const tree = sanitizeTree(await getStore().load())
   const fresh = reports.filter((r) => !tree.appliedReportIds.includes(r.id))
-  if (fresh.length === 0) return null
+  if (fresh.length === 0) return 0
   const settings = await state.getSettings()
-  if (!settings.ai.apiKey) return null
+  if (!settings.ai.apiKey) return 0
 
   const ops = await askGardener(
     GARDENER_SYSTEM,
     `# 现在的树\n${treeOutline(tree)}\n\n# 已有的关系\n${linksOutline(tree)}\n\n${material(fresh, fresh.length === 1)}`
   )
   if (process.env.FED_SKILLS_DEBUG && ops) console.log('[skills] ops', JSON.stringify(ops))
+  // 解析不出可用的操作也算失败：不能把这几篇标成"种过了"，否则它们永远长不出来
+  if (!ops) throw new Error('AI 没有返回可用的栽培结果')
   const last = fresh[fresh.length - 1]
   // 第一天要立骨架、补种时一次好几篇：允许多发几个芽；平时克制一些，树才稳
   const maxSprout = fresh.length > 1 ? 10 : tree.nodes.length === 0 ? 8 : MAX_SPROUT
-  const result: ApplyResult = ops ? applyOps(tree, ops, { reportId: last.id, date: last.date, maxSprout }) : { sprouted: [], grown: [], linked: 0 }
-  const summary = ops?.summary || summarize(tree, result)
+  const result = applyOps(tree, ops, { reportId: last.id, date: last.date, maxSprout })
+  const summary = ops.summary || summarize(tree, result)
   tree.appliedReportIds.push(...fresh.map((r) => r.id))
-  if (ops) pushLog(tree, { ids: fresh.map((r) => r.id), date: last.date }, result, summary)
+  pushLog(tree, { ids: fresh.map((r) => r.id), date: last.date }, result, summary)
   await save(tree)
-  if (!ops || result.sprouted.length + result.grown.length + result.linked === 0) return null
-  const event: SkillGrowthEvent = { summary, sprouted: result.sprouted.length, grown: result.grown.length, linked: result.linked }
-  notify?.(event)
-  return event
+  notify?.({
+    summary,
+    sprouted: result.sprouted.length,
+    grown: result.grown.length,
+    linked: result.linked,
+    pending: (await unappliedReports(tree)).length
+  })
+  return fresh.length
 }
 
-/** 日报落地后调用：不阻塞界面，长完再通知 */
+/** 日报落地后调用：不阻塞界面，长完再通知；没长出来也要说一声 */
 export function growAfterReport(report: Report, notify?: Notify): void {
   if (report.template === 'weekly') return
   void exclusive(async () => {
     try {
       await growBatch([report], notify)
     } catch (e) {
-      console.log('[skills] 这次没长出来：', e instanceof Error ? e.message : e)
+      await logFailure('日报培育', e)
+      notify?.({ summary: '', sprouted: 0, grown: 0, linked: 0, error: e instanceof Error ? e.message : String(e) })
     }
   })
 }
 
+/** 补种：功能上线之前就已经存在的日报，几个一批地种上去。一批失败不拖累后面的，连着失败两批就先停 */
+export async function backfillSkillTree(notify?: Notify): Promise<void> {
+  const pending = await unappliedReports(sanitizeTree(await getStore().load()))
+  let failures = 0
+  for (let i = 0; i < pending.length; i += BATCH) {
+    try {
+      if ((await growBatch(pending.slice(i, i + BATCH), notify)) > 0) failures = 0
+    } catch (e) {
+      failures++
+      await logFailure('补种', e)
+      notify?.({ summary: '', sprouted: 0, grown: 0, linked: 0, error: e instanceof Error ? e.message : String(e), pending: pending.length - i })
+      if (failures >= 2) break
+    }
+  }
+}
+
 let backfillQueued = false
-/** 补种：功能上线之前就已经存在的日报，按时间顺序几个一批地种上去 */
+/** 页面来读树时顺带触发补种；正在补的时候就不用再排一次 */
 function queueBackfill(notify?: Notify): void {
   if (backfillQueued) return
   backfillQueued = true
   void exclusive(async () => {
     backfillQueued = false
     try {
-      const tree = sanitizeTree(await getStore().load())
-      const pending = (await state.listReports())
-        .filter((r) => r.template !== 'weekly' && !tree.appliedReportIds.includes(r.id))
-        .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
-      for (let i = 0; i < pending.length; i += BATCH) await growBatch(pending.slice(i, i + BATCH), notify)
+      await backfillSkillTree(notify)
     } catch (e) {
-      console.log('[skills] 补种中断：', e instanceof Error ? e.message : e)
+      await logFailure('补种', e)
     }
   })
 }
 
 async function regrow(notify?: Notify): Promise<SkillTree> {
   await getStore().save(emptyTree())
-  const all = (await state.listReports())
-    .filter((r) => r.template !== 'weekly')
-    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
-  for (let i = 0; i < all.length; i += BATCH) {
-    try {
-      await growBatch(all.slice(i, i + BATCH), notify)
-    } catch (e) {
-      console.log('[skills] 重新培育时有一批失败：', e instanceof Error ? e.message : e)
-    }
-  }
+  await backfillSkillTree(notify)
   return getSkillTree()
 }
 
@@ -628,7 +702,9 @@ export function registerSkillIpc(): void {
   ipcMain.handle('skills:get', async (e) => {
     // 先把现有的树交出去，再在后台补种功能上线前的旧日报；每长一批就推一次，页面上能看到树一截一截长出来
     queueBackfill((event) => sendTo(e.sender, event))
-    return getSkillTree()
+    const tree = await getSkillTree()
+    // 告诉页面还有多少篇在排队：树还空白时显示"正在种"，而不是让人以为坏了
+    return { ...tree, pendingReports: (await unappliedReports(tree)).length }
   })
   ipcMain.handle('skills:regrow', async (e) => exclusive(() => regrow((event) => sendTo(e.sender, event))))
   ipcMain.handle('skills:reorganize', async () => exclusive(() => reorganize()))

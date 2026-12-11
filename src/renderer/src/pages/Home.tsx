@@ -26,8 +26,8 @@ import MarkdownView from '../components/MarkdownView'
 import ReportCard from '../components/ReportCard'
 
 const TEMPLATES: { id: TemplateId; title: string; desc: string; icon: typeof BookOpenText }[] = [
-  { id: 'review', title: '深度复盘', desc: '回顾得失，梳理下一步', icon: BookOpenText },
-  { id: 'brief', title: '速览进度', desc: '提炼成 3–8 条工作要点', icon: ListChecks },
+  { id: 'review', title: '深度复盘', desc: '记下进展和关键取舍', icon: BookOpenText },
+  { id: 'brief', title: '速览进度', desc: '用几句话交代重要变化', icon: ListChecks },
   { id: 'newspaper', title: '日报头条', desc: '把一天的进展排成报纸', icon: Newspaper },
   { id: 'custom', title: '自定义', desc: '用自己的要求指导写作', icon: PenLine }
 ]
@@ -291,8 +291,7 @@ export default function Home() {
         {latest ? <>
           <ReportCard key={latest.id} report={latest} showDate />
           {latestKnowledge && <div className="followup-note">
-            <BookOpen size={16} /><div><strong>下次跟进</strong>
-              {latestKnowledge.tomorrowFocus && <p>{latestKnowledge.tomorrowFocus}</p>}
+            <BookOpen size={16} /><div><strong>当日状态</strong>
               <small>{cnDate(latest.date)} · {latestKnowledge.mood || '状态未记录'} · 精力{latestKnowledge.energy === 'high' ? '充沛' : latestKnowledge.energy === 'low' ? '偏低' : '平稳'}</small>
             </div>
           </div>}

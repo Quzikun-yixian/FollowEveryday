@@ -1,6 +1,6 @@
 // 提示词引擎：上下文组装 + 三种导出模板 + 周报 + 知识提取
 // 设计原则：防幻觉约束放在系统层管住 AI，输出层只呈现"人话"
-import type { DayScan, Goal, Settings, TemplateId } from '../../shared/types'
+import type { ConversationSlice, DayScan, Goal, Settings, TemplateId, Turn } from '../../shared/types'
 import { clip, dayOfYear, fmtDateTime } from '../util'
 import { SYSTEM_PROMPT, TEMPLATE_INSTRUCTIONS } from '../../shared/prompts'
 
@@ -9,23 +9,19 @@ export { SYSTEM_PROMPT, TEMPLATE_INSTRUCTIONS, TEMPLATE_DISPLAY } from '../../sh
 
 // ---------- 上下文组装 ----------
 
-interface ConvLike {
-  agent: string
-  agentLabel: string
-  title: string
-  project?: string
-  start?: number
-  end?: number
-  turns: { role: 'user' | 'assistant'; text: string; at?: number }[]
-  memory: { intent?: string; actions?: string[]; outcome?: string; learned?: string[]; summary?: string }[]
-  metaOnly?: boolean
-}
-
 const PER_CONV_CAP = 9000
 const TOTAL_CONV_BUDGET = 95_000
 
-function convToMarkdown(c: ConvLike): string {
-  const head = [`### [${c.agentLabel}] ${c.title || '未命名会话'}`]
+function turnExcerpt(turn: Turn): string {
+  const limit = turn.role === 'user' ? 1500 : 2600
+  const text = turn.text.trim()
+  const tail = Math.floor(limit / 2)
+  const excerpt = text.length <= limit ? text : text.slice(0, limit - tail) + '\n…\n' + text.slice(-tail)
+  return `- ${turn.role === 'user' ? '本人' : '回复'}：${excerpt}`
+}
+
+function convToMarkdown(c: ConversationSlice): string {
+  const head = [`### ${c.title || '未命名会话'}`]
   if (c.project) head.push(`- 项目/目录：${c.project}`)
   if (c.start && c.end && c.end - c.start > 60_000) {
     head.push(`- 时间：${fmtDateTime(c.start)} ~ ${fmtDateTime(c.end)}`)
@@ -45,16 +41,20 @@ function convToMarkdown(c: ConvLike): string {
     if (m.learned?.length) parts.push(`- 要点：${m.learned.map((l) => clip(l, 300)).join('；')}`)
     body.push(parts.join('\n'))
   }
-  let turnBudget = PER_CONV_CAP
-  for (const t of c.turns.slice(0, 60)) {
-    if (turnBudget <= 0) {
-      body.push('- …（该会话其余内容省略）…')
-      break
+  // 保留最初的诉求，剩余篇幅先给最后的反馈与纠正，再按原顺序呈现。
+  if (c.turns.length) {
+    const first = turnExcerpt(c.turns[0])
+    const tail: string[] = []
+    let remaining = PER_CONV_CAP - first.length
+    for (let i = c.turns.length - 1; i > 0 && tail.length < 59; i--) {
+      const line = turnExcerpt(c.turns[i])
+      if (line.length > remaining) break
+      tail.push(line)
+      remaining -= line.length
     }
-    const max = t.role === 'user' ? 1500 : 2600
-    const text = clip(t.text, Math.min(max, turnBudget))
-    turnBudget -= text.length
-    body.push(`- ${t.role === 'user' ? '用户' : 'AI'}：${text}`)
+    body.push(first)
+    if (tail.length + 1 < c.turns.length) body.push('…（中间对话已省略）…')
+    body.push(...tail.reverse())
   }
   return head.join('\n') + '\n' + body.join('\n')
 }
@@ -66,7 +66,7 @@ function filesToMarkdown(p: DayScan['projects'][number]): string {
   if (p.modified) changeBits.push(`修改 ${p.modified}`)
   if (p.deleted) changeBits.push(`删除 ${p.deleted}`)
   if (p.uncommitted) changeBits.push(`未提交 ${p.uncommitted}`)
-  lines.push(`#### ${p.name}${p.isGit ? '（git 仓库）' : ''} — ${p.path}`)
+  lines.push(`#### ${p.name}`)
   if (p.error) {
     lines.push(`- 扫描出错：${p.error}`)
     return lines.join('\n')
@@ -75,11 +75,8 @@ function filesToMarkdown(p: DayScan['projects'][number]): string {
   if (p.commits.length) {
     lines.push(`- 提交记录（${p.commits.length} 个）：`)
     for (const c of p.commits.slice(0, 30)) {
-      lines.push(`  - ${fmtDateTime(c.time)} ${c.hash} ${clip(c.message, 150)}（${c.files} 文件）`)
+      lines.push(`  - ${fmtDateTime(c.time)} ${clip(c.message, 150)}`)
     }
-  }
-  if (p.byExt.length) {
-    lines.push(`- 文件类型分布：${p.byExt.map((e) => `${e.ext}×${e.count}`).join('，')}`)
   }
   if (p.files.length) {
     lines.push(`- 变化文件（${p.files.length} 个，按时间倒序）：`)
@@ -91,24 +88,11 @@ function filesToMarkdown(p: DayScan['projects'][number]): string {
 }
 
 export function buildDayContext(scan: DayScan): string {
-  const t = scan.totals
   const parts: string[] = []
   parts.push(
     `# 待整理的一天\n日期：${scan.date}（本地时间 ${new Date(scan.range.start).toString().slice(0, 24)} 起 24 小时）`
   )
-  parts.push(
-    `当日数据总览：${t.conversations} 个 AI 会话，${t.turns} 条对话消息，${t.memories} 条结构化工作摘要，${t.files} 个文件变化，${t.commits} 次代码提交，${t.agentsActive} 个 AI 工具活跃。`
-  )
-
-  // ---- 文件变化 ----
-  parts.push('\n# 关联文件夹的变化')
-  const activeProjects = scan.projects.filter((p) => p.created + p.modified + p.deleted + p.commits.length > 0 || p.uncommitted > 0)
-  if (scan.projects.length === 0) parts.push('（未关联任何文件夹）')
-  else if (activeProjects.length === 0) parts.push('（所有关联文件夹当日无变化）')
-  else parts.push(...activeProjects.map(filesToMarkdown))
-
-  // ---- AI 会话 ----
-  parts.push('\n# AI 对话与工作记录')
+  parts.push('\n# 工作对话（本人提出的要求与回复中的建议，均须核对实际结果）')
   if (scan.conversations.length === 0) {
     parts.push('（当日未发现 AI 会话记录）')
   }
@@ -125,6 +109,10 @@ export function buildDayContext(scan: DayScan): string {
     parts.push(`（共 ${convs.length} 个会话，受篇幅限制展示最近 ${kept.length} 个）`)
   }
   parts.push(...kept)
+  parts.push('\n# 文件线索（仅有新增或修改记录时，无法判断写了多少、是否完成）')
+  const activeProjects = scan.projects.filter((p) => p.created + p.modified + p.deleted + p.commits.length > 0 || p.uncommitted > 0)
+  if (activeProjects.length) parts.push(...activeProjects.map(filesToMarkdown))
+  else parts.push('（没有文件变更线索）')
   return parts.join('\n\n')
 }
 
@@ -173,13 +161,12 @@ ${clip(reportContent, 12000)}
 
 只输出一个 JSON 对象，不要输出任何其他文字。格式：
 {
-  "tags": ["5-10 个主题标签，简短中文或通用英文，如 前端开发 / SolidWorks建模 / 课程设计"],
+  "tags": ["报告确有涉及的主题，材料不足时用空数组"],
   "projects": ["涉及的项目或文件夹名"],
-  "accomplishments": ["2-6 条具体成果，每条一句话"],
+  "accomplishments": ["只摘录已经确认的重要进展，保留尝试、验证、完成之间的区别。可以只有一项或为空数组"],
   "problems": ["遇到的问题，没有则为空数组"],
   "mood": "一个词描述情绪基调，如 平稳 / 高效 / 疲惫 / 焦虑",
   "energy": "high 或 mid 或 low",
-  "goals": [{"goalId": "仅当日报内容明显推进了对应目标时包含", "progress": "一句话进展"}],
-  "tomorrowFocus": "给明天的一句聚焦建议，不超过 40 字"
+  "goals": [{"goalId": "仅当日报内容明显推进了对应目标时包含", "progress": "一句话进展"}]
 }`
 }

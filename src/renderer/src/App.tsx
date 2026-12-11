@@ -68,8 +68,15 @@ export default function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
   }, [])
 
-  // 日报落地后技能树会长一点：不管停在哪一页，都轻轻提示一句
-  useEffect(() => api.onSkillsGrown((e) => toast(`技能树：${e.summary}`)), [toast])
+  // 技能树有动静就提示一句：长出来了报喜，没长出来报原因（之后进来会自动重试）
+  useEffect(
+    () =>
+      api.onSkillsGrown((e) => {
+        if (e.error) toast(`技能树这次没长出来：${e.error}`, 'err')
+        else if (e.sprouted + e.grown + e.linked > 0) toast(`技能树：${e.summary}`)
+      }),
+    [toast]
+  )
 
   const ctxValue = useMemo<AppContextValue>(
     () => ({ appState, refresh, toast, go: setPage }),
