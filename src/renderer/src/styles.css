@@ -59,6 +59,7 @@ button:disabled { cursor: not-allowed; }
 .nav-item:hover { background: #e8e9e1; color: var(--ink); }
 .nav-item.active { background: #f1e1d3; border-color: #e8cfba; color: var(--accent-deep); font-weight: 650; }
 .nav-item.active::after { content: ''; margin-left: auto; border-radius: 50%; width: 5px; height: 5px; background: var(--accent); }
+.nav-item.nav-link { text-decoration: none; }
 .streak-card { padding: 15px; border: 1px solid var(--line); border-radius: 10px; background: #f9f9f3; }
 .streak-label { font-size: 12px; display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .streak-label svg { color: var(--accent); }

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { BookMarked, CalendarDays, Check, ChevronRight, CircleAlert, Flame, FolderOpen, Layers, Settings2, Sprout, Sunrise, Target } from 'lucide-react'
+import { BookMarked, CalendarDays, Check, ChevronRight, CircleAlert, Flame, FolderOpen, GitBranch, Layers, Settings2, Sprout, Sunrise, Target } from 'lucide-react'
 import type { AppState } from '../../shared/types'
-import { api } from './api'
+import { api, isDesktop } from './api'
 import Home from './pages/Home'
 import Timeline from './pages/Timeline'
 import Projects from './pages/Projects'
@@ -44,6 +44,9 @@ const NAV: Record<PageId, {label: string; icon: typeof Sunrise}> = {
   goals: { label: '目标跟进', icon: Target },
   settings: { label: '设置', icon: Settings2 }
 }
+
+/** 源码与桌面版下载都在这里；只在网页版显示，桌面端不需要给自己导流 */
+const REPO_URL = 'https://github.com/Quzikun-yixian/FollowEveryday'
 
 export default function App() {
   const [appState, setAppState] = useState<AppState | null>(null)
@@ -126,7 +129,15 @@ export default function App() {
             </div>
             <small>最佳 {streak.best} 天 · 本周 {streak.weekCount} 篇</small>
           </section>}
-          <div className="sidebar-foot">{navButton('settings')}</div>
+          <div className="sidebar-foot">
+            {navButton('settings')}
+            {!isDesktop && (
+              <a className="nav-item nav-link" href={REPO_URL} target="_blank" rel="noreferrer"
+                aria-label="GitHub 仓库" title="GitHub 仓库：源码与桌面版下载">
+                <GitBranch size={18} strokeWidth={1.7} /><span>GitHub 仓库</span>
+              </a>
+            )}
+          </div>
         </aside>
 
         <div className="workspace">
