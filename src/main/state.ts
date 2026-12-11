@@ -2,8 +2,8 @@
 import { randomUUID } from 'crypto'
 import * as path from 'path'
 import type {
-  AgentId,
   AppState,
+  BuiltinAgentId,
   ExtractedKnowledge,
   Goal,
   KnowledgeIndex,
@@ -231,8 +231,8 @@ class State {
 
 function defaultSettings(): Settings {
   const agents = Object.fromEntries(
-    (Object.keys(AGENT_LABELS) as AgentId[]).map((id) => [id, { enabled: id !== 'custom', paths: [] }])
-  ) as unknown as Record<AgentId, { enabled: boolean; paths: string[] }>
+    (Object.keys(AGENT_LABELS) as BuiltinAgentId[]).map((id) => [id, { enabled: id !== 'custom' && id !== 'trae', paths: [] }])
+  ) as unknown as Record<BuiltinAgentId, { enabled: boolean; paths: string[] }>
   return {
     ai: {
       baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
@@ -241,6 +241,7 @@ function defaultSettings(): Settings {
       temperature: 0.7
     },
     agents,
+    customAgents: [],
     dayStartHour: 0,
     reminder: { enabled: true, time: '21:30' }
   }

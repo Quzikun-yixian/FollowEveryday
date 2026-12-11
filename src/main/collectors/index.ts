@@ -25,10 +25,15 @@ function emptyTotals(): DayScan['totals'] {
 
 async function collectAgent(
   id: AgentId,
+  label: string,
   paths: string[],
-  range: { start: number; end: number }
+  range: { start: number; end: number },
+  isCustom = false
 ): Promise<ConversationSlice[]> {
+  if (isCustom) return collectDirDocs(paths, range, id, label)
   switch (id) {
+    case 'trae':
+      return collectDirDocs(paths, range, 'trae', label)
     case 'codex':
       return collectCodex(paths, range)
     case 'antigravity':
@@ -40,15 +45,20 @@ async function collectAgent(
     case 'claude':
       return collectGeneric(paths, range, { agent: 'claude', agentLabel: 'Claude Code', trustLineTime: true })
     case 'custom':
-      return collectCustom(paths, range)
+      return collectDirDocs(paths, range, 'custom', label)
     default:
-      return []
+      return collectDirDocs(paths, range, id, label)
   }
 }
 
-/** 自定义目录：jsonl 按会话解析，md/txt 作为工作笔记材料 */
-async function collectCustom(paths: string[], range: { start: number; end: number }): Promise<ConversationSlice[]> {
-  const out = await collectGeneric(paths, range, { agent: 'custom', agentLabel: '自定义目录', trustLineTime: false })
+/** 通用导出/自定义目录：jsonl 按会话解析，md/txt 作为工作笔记/导出聊天记录 */
+async function collectDirDocs(
+  paths: string[],
+  range: { start: number; end: number },
+  agent: AgentId,
+  agentLabel: string
+): Promise<ConversationSlice[]> {
+  const out = await collectGeneric(paths, range, { agent, agentLabel, trustLineTime: false })
   for (const root of paths) {
     const docs = await walkDir(root, { exts: ['md', 'markdown', 'txt'], maxFiles: 500, timeBudgetMs: 4000 })
     for (const f of docs) {
@@ -57,8 +67,8 @@ async function collectCustom(paths: string[], range: { start: number; end: numbe
         const content = readFileSync(f.path, 'utf8')
         if (!content.trim()) continue
         out.push({
-          agent: 'custom',
-          agentLabel: '自定义目录',
+          agent,
+          agentLabel,
           id: f.path,
           title: path.basename(f.path),
           project: path.basename(path.dirname(f.path)),
@@ -87,9 +97,9 @@ export async function collectDay(
 
   await Promise.all(
     agentScans.map(async (a) => {
-      if (!a.enabled || !a.found || a.encrypted) return
+      if (!a.enabled || !a.found || !a.paths.length) return
       try {
-        const slices = await collectAgent(a.id, a.paths, range)
+        const slices = await collectAgent(a.id, a.label, a.paths, range, a.isCustom)
         conversations.push(...slices)
         a.conversations = slices.length
       } catch (e) {
@@ -176,13 +186,16 @@ export async function quickActivity(
   const agentScans = await detectAgents(settings)
   const tasks: Promise<void>[] = []
   for (const a of agentScans) {
-    if (!a.enabled || !a.found || a.encrypted) continue
+    if (!a.enabled || !a.found || !a.paths.length) continue
+    const isDocBased = a.isCustom || a.id === 'trae' || a.id === 'custom'
     for (const p of a.paths) {
       tasks.push(
         walkDir(p, { maxFiles: 4000, timeBudgetMs: 3000 }).then((entries) => {
           for (const e of entries) {
             if (a.id === 'antigravity') {
               if (e.path.includes(`${path.sep}conversations${path.sep}`)) add(e.mtime)
+            } else if (isDocBased && /\.(jsonl|zst|zstd|json|md|markdown|txt)$/i.test(e.path)) {
+              add(e.mtime)
             } else if (/\.(jsonl|zst|zstd|json)$/.test(e.path)) {
               add(e.mtime)
             }

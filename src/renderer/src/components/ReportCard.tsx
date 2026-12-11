@@ -58,7 +58,8 @@ export default function ReportCard({
         {showDate && <span className="report-date">{cnDate(report.date)}</span>}
         <h3 className="report-title">{report.title}</h3>
         <div className="report-stats">
-          {report.stats.conversations} 会话 · {report.stats.files} 文件 · {report.stats.commits} 提交
+          {report.stats.conversations} 会话 · {report.stats.files} 文件
+          {report.stats.commits > 0 ? ` · ${report.stats.commits} 提交` : ''}
         </div>
         <button className="icon-btn" title={expanded ? '收起' : '展开'}>
           {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}

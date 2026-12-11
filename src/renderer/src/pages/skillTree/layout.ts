@@ -4,8 +4,8 @@
 import type { SkillNode, SkillTree } from '../../../../shared/types'
 import { skillLevel } from '../../../../shared/types'
 
-/** 领域配色，按领域序号取 */
-const DOMAIN_COLORS = ['#4a7457', '#a3624e', '#967135', '#4c7485', '#7f6080', '#747848']
+/** 领域配色，按领域序号取（8 色与 MAX_ROOTS 对齐，避免 7–8 个领域时撞色） */
+const DOMAIN_COLORS = ['#4a7457', '#a3624e', '#967135', '#4c7485', '#7f6080', '#747848', '#3c7a7c', '#9c5a74']
 /** 中心到第一层的距离，之后每深一层加这么多 */
 const R0 = 102
 const R_STEP = 91
@@ -159,8 +159,78 @@ function placeLabel(n: LayoutNode): void {
   }
 }
 
+function boxHitsCircle(b: LabelBox, cx: number, cy: number, r: number): boolean {
+  const nx = Math.max(b.x0, Math.min(cx, b.x1))
+  const ny = Math.max(b.y0, Math.min(cy, b.y1))
+  const dx = cx - nx
+  const dy = cy - ny
+  return dx * dx + dy * dy < r * r
+}
+
+function boxHitsBox(a: LabelBox, b: LabelBox, pad = 2): boolean {
+  return a.x0 - pad < b.x1 && b.x0 - pad < a.x1 && a.y0 - pad < b.y1 && b.y0 - pad < a.y1
+}
+
+function nodeClearRadius(n: LayoutNode): number {
+  if (n.depth === 1) return 22
+  if (n.children.length) return 11
+  return 10
+}
+
+/** 防止领域/方向标签横穿压到子节点圆点或邻近叶子柄 */
+function avoidNodeCircles(nodes: LayoutNode[]): void {
+  const setRel = (n: LayoutNode, x: number, y: number, anchor: LabelPlacement['anchor']): LabelPlacement => {
+    const w = n.label.w
+    const x0 = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2
+    return {
+      x,
+      y,
+      anchor,
+      w,
+      box: { x0: n.x + x0, y0: n.y + y - 16, x1: n.x + x0 + w, y1: n.y + y + 5 }
+    }
+  }
+  const hasCircleHit = (n: LayoutNode, box: LabelBox): boolean => {
+    // 中心根圆也避开
+    if (boxHitsCircle(box, 0, 0, 34)) return true
+    for (const o of nodes) {
+      if (o.id === n.id) continue
+      if (boxHitsCircle(box, o.x, o.y, nodeClearRadius(o))) return true
+    }
+    return false
+  }
+  const hasLabelHit = (n: LayoutNode, box: LabelBox): boolean => {
+    for (const o of nodes) {
+      if (o.id === n.id) continue
+      if (boxHitsBox(box, o.label.box, 2)) return true
+    }
+    return false
+  }
+
+  for (const n of nodes) {
+    if (!n.children.length && n.depth > 1) continue
+    if (!hasCircleHit(n, n.label.box)) continue
+    const base = n.label
+    const rSelf = n.depth === 1 ? 26 : 14
+    const candidates: LabelPlacement[] = [
+      setRel(n, base.x, base.y - 18, base.anchor),
+      setRel(n, base.x, base.y + 18, base.anchor),
+      setRel(n, base.x, base.y - 26, base.anchor),
+      setRel(n, base.x, base.y + 26, base.anchor),
+      setRel(n, 0, -rSelf - 6, 'middle'),
+      setRel(n, 0, rSelf + 16, 'middle'),
+      setRel(n, base.anchor === 'start' ? -rSelf : rSelf, 4, base.anchor === 'start' ? 'end' : 'start')
+    ]
+    const best =
+      candidates.find((c) => !hasCircleHit(n, c.box) && !hasLabelHit(n, c.box)) ??
+      candidates.find((c) => !hasCircleHit(n, c.box))
+    if (best) n.label = best
+  }
+}
+
 /** 同层相邻标签打架时，把层级更深（或更靠后）的一方沿径向向外推，直到互不压字 */
 function resolveLabels(nodes: LayoutNode[]): void {
+  avoidNodeCircles(nodes)
   const pad = 2
   for (let iter = 0; iter < 34; iter++) {
     let moved = false
@@ -168,10 +238,7 @@ function resolveLabels(nodes: LayoutNode[]): void {
       for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i]
         const b = nodes[j]
-        const A = a.label.box
-        const B = b.label.box
-        const hit = A.x0 - pad < B.x1 && B.x0 - pad < A.x1 && A.y0 - pad < B.y1 && B.y0 - pad < A.y1
-        if (!hit) continue
+        if (!boxHitsBox(a.label.box, b.label.box, pad)) continue
         const target = a.depth === b.depth ? (a.order > b.order ? a : b) : a.depth > b.depth ? a : b
         target.extra += 9
         placeLabel(target)
@@ -180,6 +247,7 @@ function resolveLabels(nodes: LayoutNode[]): void {
     }
     if (!moved) break
   }
+  avoidNodeCircles(nodes)
 }
 
 export function buildLayout(tree: SkillTree): TreeLayout {

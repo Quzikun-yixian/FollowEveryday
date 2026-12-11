@@ -5,11 +5,11 @@
 //   { type: 'message', message: { role, content }, timestamp }
 import { promises as fs, readFileSync } from 'fs'
 import * as path from 'path'
-import type { ConversationSlice, TimeRange, Turn } from '../../shared/types'
+import type { AgentId, ConversationSlice, TimeRange, Turn } from '../../shared/types'
 import { walkDir } from '../util'
 
 export interface GenericParseOptions {
-  agent: 'kimi' | 'claude' | 'custom'
+  agent: AgentId
   agentLabel: string
   /** 是否按行内 timestamp 过滤（自定义目录可能无时间戳，改用文件 mtime） */
   trustLineTime: boolean

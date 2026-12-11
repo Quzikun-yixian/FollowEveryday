@@ -4,8 +4,10 @@ import type {
   AgentId,
   AgentScan,
   AppState,
+  BuiltinAgentId,
   CommitInfo,
   ConversationSlice,
+  CustomAgentSetting,
   DayScan,
   FileInfo,
   Goal,
@@ -45,21 +47,20 @@ import {
 
 const demo = buildDemo()
 
-/** 导出后的 Trae 聊天记录所在文件夹（演示机上关联为「自定义目录」） */
-const CUSTOM_EXPORT_DIR = 'E:\\科研\\Trae 导出记录'
+/** 导出后的 Trae 聊天记录所在文件夹（演示机上直接填在 Trae 栏） */
+const TRAE_EXPORT_DIR = 'E:\\科研\\Trae 导出记录'
 
 /** 演示机上"装了"的 AI 工具及其会话目录（必须在 demoSettings 首次调用前初始化）。
- *  与主进程 agents.ts 保持一致：Trae 的对话库加密，只检测不采集；导出的聊天记录走「自定义目录」。 */
-const SOURCES: Partial<Record<AgentId, { paths: string[]; about: number }>> = {
-  trae: { paths: ['C:\\Users\\me\\.trae-cn'], about: 0 },
+ *  与主进程 agents.ts 保持一致：Trae 的对话库加密，用户在 Trae 栏填入手动导出目录；Codex、Claude 可直接读。 */
+const SOURCES: Partial<Record<Exclude<BuiltinAgentId, 'custom'>, { paths: string[]; about: number }>> = {
+  trae: { paths: [TRAE_EXPORT_DIR], about: 18 },
   codex: { paths: ['C:\\Users\\me\\.codex\\sessions'], about: 23 },
-  claude: { paths: ['C:\\Users\\me\\.claude\\projects'], about: 9 },
-  custom: { paths: [CUSTOM_EXPORT_DIR], about: 0 }
+  claude: { paths: ['C:\\Users\\me\\.claude\\projects'], about: 9 }
 }
 
 /** 与主进程 agents.ts 里 Trae 的提示文案保持一致 */
 const TRAE_ENCRYPTED_NOTICE =
-  'Trae 的聊天数据库是加密的，每日迹无法直接读取。替代方案：在 Trae 中手动导出聊天记录（另存为 .md / .txt / .jsonl 均可）放入一个新建文件夹，然后在下方「自定义目录」里关联这个文件夹。'
+  'Trae 的聊天数据库是加密的，每日迹无法直接读取。请在 Trae 中手动导出聊天记录（另存为 .md / .txt / .jsonl 均可）放入一个新建文件夹，然后将该文件夹的地址填入上方。'
 
 let settings: Settings = demoSettings()
 let projects: Project[] = DEMO_PROJECTS.map((p) => ({ ...p }))
@@ -89,9 +90,15 @@ function sortedReports(): Report[] {
 // ---------------------------------------------------------------- 数据源与设置
 
 function demoSettings(): Settings {
-  const agents = {} as Record<AgentId, { enabled: boolean; paths: string[] }>
-  for (const id of Object.keys(AGENT_LABELS) as AgentId[]) {
-    agents[id] = { enabled: !!SOURCES[id] && id !== 'trae', paths: id === 'custom' ? [CUSTOM_EXPORT_DIR] : [] }
+  const agents = {} as Record<BuiltinAgentId, { enabled: boolean; paths: string[] }>
+  for (const id of Object.keys(AGENT_LABELS) as BuiltinAgentId[]) {
+    if (id === 'custom') {
+      agents[id] = { enabled: false, paths: [] }
+    } else if (id === 'trae') {
+      agents[id] = { enabled: true, paths: [TRAE_EXPORT_DIR] }
+    } else {
+      agents[id] = { enabled: !!SOURCES[id], paths: [] }
+    }
   }
   return {
     ai: {
@@ -101,30 +108,43 @@ function demoSettings(): Settings {
       temperature: 0.7
     },
     agents,
+    customAgents: [],
     dayStartHour: 0,
     reminder: { enabled: true, time: '21:30' },
     seededFromEnv: true
   }
 }
 
-function detectAgents(counts: Partial<Record<AgentId, number>> = {}): AgentScan[] {
-  return (Object.keys(AGENT_LABELS) as AgentId[]).map((id) => {
-    if (id === 'trae') {
-      // 与主进程一致：加密的数据源只检测、只告知，不启用也不计数
-      return { id, label: AGENT_LABELS[id], enabled: false, paths: [], found: true, conversations: 0, encrypted: true, notice: TRAE_ENCRYPTED_NOTICE }
-    }
-    const auto = id === 'custom' ? [CUSTOM_EXPORT_DIR] : (SOURCES[id]?.paths ?? [])
+function detectAgents(counts: Record<string, number> = {}): AgentScan[] {
+  const builtinIds = (Object.keys(AGENT_LABELS) as BuiltinAgentId[]).filter((id) => id !== 'custom')
+  const builtins: AgentScan[] = builtinIds.map((id) => {
     const saved = settings.agents[id]
+    const auto = id === 'trae' ? [] : (SOURCES[id]?.paths ?? [])
     const paths = saved?.paths?.length ? saved.paths : auto
+    const found = paths.length > 0
     return {
       id,
       label: AGENT_LABELS[id],
-      enabled: saved?.enabled ?? paths.length > 0,
+      enabled: saved?.enabled ?? found,
       paths,
-      found: paths.length > 0,
-      conversations: counts[id] ?? 0
+      found,
+      conversations: found ? (counts[id] ?? 0) : 0,
+      ...(id === 'trae' ? { encrypted: true, notice: TRAE_ENCRYPTED_NOTICE } : {})
     }
   })
+  const customs: AgentScan[] = (settings.customAgents ?? []).map((c: CustomAgentSetting) => {
+    const found = c.paths.length > 0
+    return {
+      id: c.id,
+      label: c.name || '未命名 AI 工具',
+      enabled: c.enabled,
+      paths: c.paths,
+      found,
+      conversations: found ? (counts[c.id] ?? 0) : 0,
+      isCustom: true
+    }
+  })
+  return [...builtins, ...customs]
 }
 
 // ---------------------------------------------------------------- 采集（示例）
@@ -160,8 +180,9 @@ function buildConversations(day: DemoDay, date: string): ConversationSlice[] {
       actions: [`查看并修改 ${projectFiles('FollowEveryday')[i % 4]}`],
       outcome: REPLIES[i % REPLIES.length]
     }))
+    const mappedAgent: Exclude<BuiltinAgentId, 'custom'> = s.agent === 'custom' ? 'trae' : s.agent
     return {
-      agent: s.agent,
+      agent: mappedAgent,
       agentLabel: AGENT_NAMES[s.agent],
       id: `demo/${date}/${i}`,
       title: s.title,
@@ -172,8 +193,8 @@ function buildConversations(day: DemoDay, date: string): ConversationSlice[] {
       memory,
       source:
         s.agent === 'custom'
-          ? `${CUSTOM_EXPORT_DIR}\\${date}-${i + 1}.md`
-          : `${SOURCES[s.agent]?.paths[0] ?? ''}\\${date}-${i + 1}.jsonl`
+          ? `${TRAE_EXPORT_DIR}\\${date}-${i + 1}.md`
+          : `${SOURCES[mappedAgent]?.paths[0] ?? ''}\\${date}-${i + 1}.jsonl`
     }
   })
 }
@@ -229,7 +250,7 @@ function fileStats(project: Project, def: DemoDay['files'][number] | undefined, 
 }
 
 function buildScan(day: DemoDay | undefined, date: string): DayScan {
-  const counts: Partial<Record<AgentId, number>> = {}
+  const counts: Record<string, number> = {}
   const conversations = day ? buildConversations(day, date) : []
   for (const c of conversations) counts[c.agent] = (counts[c.agent] ?? 0) + 1
   const stats = projects.map((p) => fileStats(p, day?.files.find((f) => f.project === p.name), date))
@@ -310,12 +331,23 @@ function stream(reqId: string, content: string, onDone: () => Report): void {
   timers.set(reqId, setTimeout(step, 650))
 }
 
-function customContent(day: DemoDay, date: string): string {
-  return `# ${date} 的自定义记录
-
-> 以下为演示素材。桌面版会按你填写的要求撰写。
-
-${briefOf(day)}`
+/** 自定义模板：演示模式给一份固定版式，顺带把当天的对话和文件变化列出来 */
+function customContent(day: DemoDay, date: string, prompt: string): string {
+  const sessions = day.sessions.slice(0, 4).map((s) => `- ${AGENT_NAMES[s.agent]}：${s.title}`)
+  const files = day.files.map((f) => `- ${f.project}：新增 ${f.created ?? 0} 个，修改 ${f.modified ?? 0} 个`)
+  const asked = prompt.replace(/\s+/g, ' ').trim().slice(0, 200)
+  return [
+    `# ${date} · 按我的要求写的记录`,
+    asked ? `> 你的要求：${asked}` : '',
+    '> 演示模式用固定版式展示；桌面版会按这条要求来写。',
+    briefOf(day),
+    '## 当天聊过的',
+    ...sessions,
+    '## 文件变化',
+    ...files
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 // ---------------------------------------------------------------- 导出与统计
@@ -387,7 +419,11 @@ export const mockApi = {
   },
   detectAgents: async (): Promise<AgentScan[]> => {
     await latency(500, 400)
-    return detectAgents({ codex: SOURCES.codex!.about, claude: SOURCES.claude!.about })
+    return detectAgents({
+      trae: SOURCES.trae!.about,
+      codex: SOURCES.codex!.about,
+      claude: SOURCES.claude!.about
+    })
   },
   applyDetectedAgents: async (): Promise<Settings> => settings,
   saveSettings: async (patch: Record<string, unknown>): Promise<Settings> => {
@@ -428,7 +464,7 @@ export const mockApi = {
     const stats = dayStats(day)
     const content =
       template === 'custom'
-        ? customContent(day, date)
+        ? customContent(day, date, payload.customPrompt ?? '')
         : (reports.find((r) => r.date === date && r.template === template)?.content ?? contentFor(day, date, template))
     const reqId = newReqId()
     stream(reqId, content, () => {
@@ -436,7 +472,7 @@ export const mockApi = {
         id: `gen-${reqId}`,
         date,
         template,
-        title: extractTitle(content, `${date} 自定义记录`),
+        title: extractTitle(content, template === 'brief' ? `${date} · 速览进度` : `${date} · 今日记录`),
         content,
         createdAt: Date.now(),
         stats,

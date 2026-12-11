@@ -1,6 +1,7 @@
 // 把 dist-web 里的 JS / CSS 内联进 index.html，产出一个双击即可打开的单文件
 // 用途：比赛允许"直接上传到社区的交互式 HTML 文件"，也是公开链接失效时的兜底
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+// 同一份文件会再存一份到 deploy-web/index.html，作为一键部署（IGA Pages）的站点根
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const dir = resolve('dist-web')
@@ -31,3 +32,8 @@ if (/\.(\/|")assets\//.test(html) || html.includes('./assets/')) {
 
 writeFileSync(outFile, html, 'utf8')
 console.log(`[inline-web] 已生成单文件：${outFile}（${(Buffer.byteLength(html) / 1024).toFixed(0)} KB）`)
+
+const deployDir = resolve('deploy-web')
+mkdirSync(deployDir, { recursive: true })
+writeFileSync(resolve(deployDir, 'index.html'), html, 'utf8')
+console.log(`[inline-web] 已更新部署目录：${deployDir}`)

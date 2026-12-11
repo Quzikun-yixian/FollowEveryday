@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { version as appVersion } from '../../../../package.json'
-import { Bell, CheckCheck, Database, Eye, EyeOff, Loader2, PenLine, PlugZap, Radar, RefreshCw, Save } from 'lucide-react'
-import type { AgentId, AgentScan, AISettings } from '../../../shared/types'
+import { Bell, CheckCheck, Database, Eye, EyeOff, Loader2, PenLine, PlugZap, Plus, Radar, RefreshCw, Save, Trash2 } from 'lucide-react'
+import type { AgentId, AgentScan, AISettings, BuiltinAgentId, CustomAgentSetting } from '../../../shared/types'
 import { AGENT_LABELS } from '../../../shared/types'
 import { api, isDemo, isDesktop } from '../api'
 import { enterDemoMode, exitDemoMode } from '../demoMode'
@@ -32,6 +32,9 @@ export default function Settings() {
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [detecting, setDetecting] = useState(false)
+  const [addingTool, setAddingTool] = useState(false)
+  const [newToolName, setNewToolName] = useState('')
+  const [newToolPath, setNewToolPath] = useState('')
 
   // ---- 提示词自定义 ----
   type PromptDefaults = { system: string; templates: Record<string, string> }
@@ -101,12 +104,39 @@ export default function Settings() {
     }
     setSaving(true)
     try {
-      const agents = Object.fromEntries(
-        (Object.keys(AGENT_LABELS) as AgentId[]).map((id) => {
-          const scan = scans?.find((x) => x.id === id)
-          return [id, { enabled: scan?.enabled ?? false, paths: scan?.paths ?? [] }]
+      const cleanPaths = (list: string[]): string[] => list.map((x) => x.trim()).filter(Boolean)
+      const builtinIds = (Object.keys(AGENT_LABELS) as BuiltinAgentId[]).filter((id) => id !== 'custom')
+      const agents = Object.fromEntries([
+        ...builtinIds.map((id) => {
+          const scan = scans.find((x) => x.id === id)
+          return [id, { enabled: scan?.enabled ?? false, paths: cleanPaths(scan?.paths ?? []) }]
+        }),
+        ['custom', { enabled: false, paths: [] }]
+      ]) as Record<BuiltinAgentId, { enabled: boolean; paths: string[] }>
+
+      const customAgents: CustomAgentSetting[] = scans
+        .filter((x) => x.isCustom)
+        .map((x) => ({
+          id: x.id,
+          name: x.label.trim() || '未命名 AI 工具',
+          enabled: x.enabled,
+          paths: cleanPaths(x.paths)
+        }))
+      // 如果用户正在"添加新的 AI 工具"表单里填好了内容却直接点了保存，一并收纳进去
+      const pendingName = newToolName.trim()
+      const pendingPaths = cleanPaths(newToolPath.split('\n'))
+      if (addingTool && (pendingName || pendingPaths.length > 0)) {
+        customAgents.push({
+          id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: pendingName || '未命名 AI 工具',
+          enabled: true,
+          paths: pendingPaths
         })
-      ) as Record<AgentId, { enabled: boolean; paths: string[] }>
+        setNewToolName('')
+        setNewToolPath('')
+        setAddingTool(false)
+      }
+
       // 提示词：只保存与默认不同的覆盖项
       const cleaned: { system?: string; templates?: Record<string, string> } = {}
       if (promptOverrides.system?.trim() && promptOverrides.system !== promptDefaults?.system) {
@@ -117,8 +147,9 @@ export default function Settings() {
         if (v?.trim() && v !== promptDefaults?.templates?.[k]) templates[k] = v
       }
       if (Object.keys(templates).length) cleaned.templates = templates
-      await api.saveSettings({ ai, agents, dayStartHour, reminder, promptOverrides: cleaned })
+      await api.saveSettings({ ai, agents, customAgents, dayStartHour, reminder, promptOverrides: cleaned })
       await refresh()
+      await detect()
       toast('设置已保存')
     } catch (e) {
       toast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'err')
@@ -131,8 +162,42 @@ export default function Settings() {
     setScans((list) => list?.map((x) => (x.id === id ? { ...x, ...patch } : x)) ?? list)
   }
 
+  function addCustomTool(): void {
+    const name = newToolName.trim()
+    const paths = newToolPath
+      .split('\n')
+      .map((x) => x.trim())
+      .filter(Boolean)
+    if (!name) {
+      toast('请先填写 AI 工具名称', 'err')
+      return
+    }
+    if (!paths.length) {
+      toast('请至少填写一个目录地址', 'err')
+      return
+    }
+    const item: AgentScan = {
+      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: name,
+      enabled: true,
+      paths,
+      found: false,
+      conversations: 0,
+      isCustom: true
+    }
+    setScans((list) => [...(list ?? []), item])
+    setNewToolName('')
+    setNewToolPath('')
+    setAddingTool(false)
+    toast(`已添加「${name}」，记得点击右上角「保存全部设置」`)
+  }
+
+  function removeCustomTool(id: AgentId): void {
+    setScans((list) => list?.filter((x) => x.id !== id) ?? list)
+  }
+
   function enableAllFound(): void {
-    setScans((list) => list?.map((x) => (x.id === 'custom' || x.encrypted ? x : { ...x, enabled: x.found })) ?? list)
+    setScans((list) => list?.map((x) => (x.found ? { ...x, enabled: true } : x)) ?? list)
   }
 
   // ---- 提示词读 / 写 / 重置 ----
@@ -280,43 +345,75 @@ export default function Settings() {
         </p>
         <div className="agent-list">
           {(scans ?? []).map((a) => (
-            <div key={a.id} className={`agent-row ${a.found ? 'found' : ''}`}>
-              <label className="agent-check">
-                <input
-                  type="checkbox"
-                  checked={a.enabled}
-                  disabled={a.encrypted}
-                  onChange={(e) => updateScan(a.id, { enabled: e.target.checked })}
-                />
-                <span className="agent-name">{a.label}</span>
-              </label>
-              <span className={`agent-status ${a.found && !a.encrypted ? 'ok' : 'miss'}`}>
-                {a.encrypted
-                  ? a.found
-                    ? '已检测到 · 对话加密无法读取'
-                    : '未检测到'
-                  : a.found
-                    ? `已发现 · 约 ${a.conversations} 个会话`
+            <div key={a.id} className={`agent-row ${a.found ? 'found' : ''} ${a.isCustom ? 'custom' : ''}`}>
+              {a.isCustom ? (
+                <div className="agent-check agent-check-custom">
+                  <input
+                    type="checkbox"
+                    aria-label={`启用 ${a.label}`}
+                    checked={a.enabled}
+                    onChange={(e) => updateScan(a.id, { enabled: e.target.checked })}
+                  />
+                  <input
+                    type="text"
+                    className="agent-name-input"
+                    aria-label="自定义 AI 工具名称"
+                    value={a.label}
+                    placeholder="AI 工具名称"
+                    onChange={(e) => updateScan(a.id, { label: e.target.value })}
+                  />
+                </div>
+              ) : (
+                <label className="agent-check">
+                  <input
+                    type="checkbox"
+                    checked={a.enabled}
+                    onChange={(e) => updateScan(a.id, { enabled: e.target.checked })}
+                  />
+                  <span className="agent-name">{a.label}</span>
+                </label>
+              )}
+              <span className={`agent-status ${a.found ? 'ok' : 'miss'}`}>
+                {a.found
+                  ? `已发现 · 约 ${a.conversations} 个会话`
+                  : a.encrypted
+                    ? '待填入导出目录'
                     : '未找到'}
               </span>
-              {a.encrypted ? (
-                <p className="hint" style={{ margin: 0 }}>
-                  {a.notice}
-                </p>
-              ) : (
-                <textarea
-                  className="agent-paths"
-                  aria-label={`${a.label} 数据目录`}
-                  value={a.paths.join('\n')}
-                  rows={Math.min(4, Math.max(1, a.paths.length))}
-                  placeholder={a.id === 'custom' ? '每行一个目录路径' : '留空则自动探测'}
-                  onChange={(e) =>
-                    updateScan(a.id, {
-                      paths: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)
-                    })
-                  }
-                />
-              )}
+              <div className="agent-paths-col">
+                <div className="agent-paths-line">
+                  <textarea
+                    className="agent-paths"
+                    aria-label={`${a.label} 数据目录`}
+                    value={a.paths.join('\n')}
+                    rows={Math.min(4, Math.max(1, a.paths.length))}
+                    placeholder={
+                      a.encrypted
+                        ? '填入 Trae 手动导出聊天记录的文件夹路径（每行一个）'
+                        : a.isCustom
+                          ? '每行一个目录路径（支持 .jsonl / .md / .txt）'
+                          : '留空则自动探测'
+                    }
+                    onChange={(e) =>
+                      updateScan(a.id, {
+                        paths: e.target.value.split('\n')
+                      })
+                    }
+                  />
+                  {a.isCustom && (
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      title={`删除 ${a.label}`}
+                      aria-label={`删除 ${a.label}`}
+                      onClick={() => removeCustomTool(a.id)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+                {a.notice && <p className="agent-notice">{a.notice}</p>}
+              </div>
             </div>
           ))}
           {scans === null && (
@@ -324,6 +421,59 @@ export default function Settings() {
               <RefreshCw size={14} className="spin" /> 正在扫描常见位置…
             </div>
           )}
+          {scans !== null &&
+            (addingTool ? (
+              <div className="add-agent-card">
+                <div className="add-agent-head">
+                  <strong>添加新的 AI 工具</strong>
+                  <span className="hint" style={{ margin: 0 }}>
+                    填写工具名称和对话所在目录（支持 .jsonl / .md / .txt），可添加多个。
+                  </span>
+                </div>
+                <div className="add-agent-fields">
+                  <label className="field">
+                    <span>AI 工具名称</span>
+                    <input
+                      type="text"
+                      value={newToolName}
+                      onChange={(e) => setNewToolName(e.target.value)}
+                      placeholder="例如：Cursor、豆包导出、本地工作笔记"
+                      autoFocus
+                    />
+                  </label>
+                  <label className="field">
+                    <span>目录地址（每行一个）</span>
+                    <textarea
+                      className="agent-paths"
+                      rows={2}
+                      value={newToolPath}
+                      onChange={(e) => setNewToolPath(e.target.value)}
+                      placeholder="例如：D:\AI-Chats\Cursor"
+                    />
+                  </label>
+                </div>
+                <div className="add-agent-actions">
+                  <button type="button" className="btn btn-primary sm" onClick={addCustomTool}>
+                    <Plus size={14} /> 添加到列表
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost sm"
+                    onClick={() => {
+                      setAddingTool(false)
+                      setNewToolName('')
+                      setNewToolPath('')
+                    }}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" className="add-agent-trigger" onClick={() => setAddingTool(true)}>
+                <Plus size={15} /> 添加新的 AI 工具
+              </button>
+            ))}
         </div>
       </section>
 

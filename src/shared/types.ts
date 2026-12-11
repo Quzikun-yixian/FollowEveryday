@@ -1,6 +1,7 @@
 // 共享类型定义（主进程 / 渲染进程通用）
 
-export type AgentId = 'trae' | 'codex' | 'antigravity' | 'dsh' | 'kimi' | 'claude' | 'custom'
+export type BuiltinAgentId = 'trae' | 'codex' | 'antigravity' | 'dsh' | 'kimi' | 'claude' | 'custom'
+export type AgentId = BuiltinAgentId | (string & {})
 
 export type TemplateId = 'review' | 'brief' | 'newspaper' | 'weekly' | 'custom'
 
@@ -83,10 +84,12 @@ export interface AgentScan {
   paths: string[]
   found: boolean
   conversations: number
-  /** 该 Agent 的对话内容加密，无法直接读取 */
+  /** 该 Agent 的原生对话内容加密，无法直接读取，需填导出目录 */
   encrypted?: boolean
-  /** 给用户的说明（如加密提示与替代方案） */
+  /** 给用户的说明（如加密提示与导出指引） */
   notice?: string
+  /** 是否为用户手动添加的自定义 AI 工具 */
+  isCustom?: boolean
   error?: string
 }
 
@@ -160,9 +163,18 @@ export interface AgentSetting {
   paths: string[]
 }
 
+export interface CustomAgentSetting {
+  id: string
+  name: string
+  enabled: boolean
+  paths: string[]
+}
+
 export interface Settings {
   ai: AISettings
-  agents: Record<AgentId, AgentSetting>
+  agents: Record<BuiltinAgentId, AgentSetting>
+  /** 用户手动添加的自定义 AI 工具 */
+  customAgents?: CustomAgentSetting[]
   /** “一天”的起始小时：0 表示 00:00-24:00，6 表示早 6 点到次日早 6 点 */
   dayStartHour: number
   reminder: { enabled: boolean; time: string }
@@ -194,7 +206,7 @@ export interface AppState {
   streak: StreakInfo
 }
 
-export const AGENT_LABELS: Record<AgentId, string> = {
+export const AGENT_LABELS: Record<BuiltinAgentId, string> = {
   trae: 'Trae',
   codex: 'Codex CLI',
   antigravity: 'Antigravity',

@@ -1,14 +1,17 @@
 // AI Agent 数据源定义与自动探测（“一键配置对话地址”）
 import { promises as fs } from 'fs'
 import * as path from 'path'
-import { AGENT_LABELS, type AgentId, type AgentScan, type Settings } from '../shared/types'
+import { AGENT_LABELS, type AgentId, type AgentScan, type BuiltinAgentId, type CustomAgentSetting, type Settings } from '../shared/types'
+
+export const TRAE_EXPORT_NOTICE =
+  'Trae 的聊天数据库是加密的，每日迹无法直接读取。请在 Trae 中手动导出聊天记录（另存为 .md / .txt / .jsonl 均可）放入一个新建文件夹，然后将该文件夹的地址填入上方。'
 
 export interface AgentDef {
-  id: AgentId
+  id: Exclude<BuiltinAgentId, 'custom'>
   label: string
   /** 常见安装位置候选（按优先级），支持 ~ 展开 */
   candidates: (home: string) => string[]
-  /** 对话内容加密、无法读取的 Agent：只做检测与告知，不采集 */
+  /** 原生对话内容加密、无法直接读取的 Agent：允许填写手动导出目录 */
   encrypted?: boolean
   notice?: string
 }
@@ -17,11 +20,10 @@ export const AGENT_DEFS: AgentDef[] = [
   {
     id: 'trae',
     label: AGENT_LABELS.trae,
-    // 仅用于检测安装；对话数据库经 SQLCipher 加密，无法读取
-    candidates: (h) => [path.join(h, '.trae-cn'), path.join(h, '.trae'), 'D:\\APP\\TRAE-Data\\Profile'],
+    // 原生对话数据库经 SQLCipher 加密，不能自动读取；改由用户填入手动导出聊天记录的文件夹
+    candidates: () => [],
     encrypted: true,
-    notice:
-      'Trae 的聊天数据库是加密的，每日迹无法直接读取。替代方案：在 Trae 中手动导出聊天记录（另存为 .md / .txt / .jsonl 均可）放入一个新建文件夹，然后在下方「自定义目录」里关联这个文件夹。'
+    notice: TRAE_EXPORT_NOTICE
   },
   {
     id: 'codex',
@@ -68,9 +70,10 @@ async function exists(p: string): Promise<boolean> {
 }
 
 /** 快速估算某个目录下的会话数量（不解析内容） */
-async function countConversations(id: AgentId, dir: string): Promise<number> {
+async function countConversations(id: AgentId, dir: string, isCustom = false): Promise<number> {
   let count = 0
   const seen = new Set<string>()
+  const isDocBased = isCustom || id === 'trae' || id === 'custom'
   async function rec(d: string, depth: number): Promise<void> {
     if (depth > 6 || count > 2000) return
     let entries: import('fs').Dirent[]
@@ -85,7 +88,7 @@ async function countConversations(id: AgentId, dir: string): Promise<number> {
       else if (e.isFile()) {
         const n = e.name.toLowerCase()
         const hit =
-          (id === 'trae' && n.startsWith('session_memory') && n.endsWith('.jsonl')) ||
+          (isDocBased && (n.endsWith('.jsonl') || n.endsWith('.md') || n.endsWith('.markdown') || n.endsWith('.txt'))) ||
           (id === 'codex' && (n.endsWith('.jsonl') || n.endsWith('.jsonl.zst') || n.endsWith('.jsonl.zstd'))) ||
           (id === 'antigravity' && n.endsWith('.db') && d.includes('conversations')) ||
           (id === 'dsh' && n.endsWith('.jsonl.zstd')) ||
@@ -102,6 +105,16 @@ async function countConversations(id: AgentId, dir: string): Promise<number> {
   return count
 }
 
+/** 兼容旧版单条 agents.custom 配置，迁移为 customAgents 列表 */
+function resolveCustomAgents(settings: Settings): CustomAgentSetting[] {
+  if (Array.isArray(settings.customAgents)) return settings.customAgents
+  const legacy = settings.agents.custom
+  if (legacy?.paths?.length) {
+    return [{ id: 'custom-legacy', name: AGENT_LABELS.custom, enabled: legacy.enabled, paths: legacy.paths }]
+  }
+  return []
+}
+
 /** 探测所有 Agent：返回每个 Agent 的候选路径命中情况与状态 */
 export async function detectAgents(settings: Settings): Promise<AgentScan[]> {
   const home = process.env.USERPROFILE || process.env.HOME || ''
@@ -109,8 +122,8 @@ export async function detectAgents(settings: Settings): Promise<AgentScan[]> {
   for (const def of AGENT_DEFS) {
     const setting = settings.agents[def.id]
     let paths = setting?.paths?.length ? setting.paths : []
-    // 未显式配置时，自动采用命中的候选路径
-    if (!paths.length) {
+    // 未显式配置时，自动采用命中的候选路径（加密 Agent 需由用户填手动导出目录）
+    if (!paths.length && !def.encrypted) {
       for (const c of def.candidates(home)) {
         if (await exists(c)) {
           paths = [c]
@@ -125,20 +138,6 @@ export async function detectAgents(settings: Settings): Promise<AgentScan[]> {
         break
       }
     }
-    // 加密 Agent：只告知，不启用、不统计会话
-    if (def.encrypted) {
-      out.push({
-        id: def.id,
-        label: def.label,
-        enabled: false,
-        paths: [],
-        found,
-        conversations: 0,
-        encrypted: true,
-        notice: def.notice
-      })
-      continue
-    }
     let conversations = 0
     if (found) {
       for (const p of paths) {
@@ -151,33 +150,45 @@ export async function detectAgents(settings: Settings): Promise<AgentScan[]> {
       enabled: setting?.enabled ?? found,
       paths,
       found,
-      conversations
+      conversations,
+      ...(def.encrypted ? { encrypted: true, notice: def.notice } : {})
     })
   }
-  // 自定义目录
-  const custom = settings.agents.custom
-  out.push({
-    id: 'custom',
-    label: AGENT_LABELS.custom,
-    enabled: custom?.enabled ?? false,
-    paths: custom?.paths ?? [],
-    found: (custom?.paths ?? []).length > 0,
-    conversations: 0
-  })
+  // 用户手动添加的自定义 AI 工具
+  for (const c of resolveCustomAgents(settings)) {
+    let found = false
+    let conversations = 0
+    for (const p of c.paths) {
+      if (await exists(p)) {
+        found = true
+        conversations += await countConversations(c.id, p, true)
+      }
+    }
+    out.push({
+      id: c.id,
+      label: c.name || '未命名 AI 工具',
+      enabled: c.enabled,
+      paths: c.paths,
+      found,
+      conversations,
+      isCustom: true
+    })
+  }
   return out
 }
 
-/** 一键应用探测结果：命中的 Agent 全部启用 */
+/** 一键应用探测结果：命中的内置非加密 Agent 全部启用 */
 export function applyDetected(
   settings: Settings,
   scans: AgentScan[]
 ): Settings {
   const agents = { ...settings.agents }
   for (const s of scans) {
-    if (s.id === 'custom' || s.encrypted) continue
-    agents[s.id] = {
+    if (s.isCustom || s.id === 'custom' || s.encrypted) continue
+    const id = s.id as BuiltinAgentId
+    agents[id] = {
       enabled: s.found,
-      paths: s.found ? s.paths : agents[s.id]?.paths ?? []
+      paths: s.found ? s.paths : agents[id]?.paths ?? []
     }
   }
   return { ...settings, agents }

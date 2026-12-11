@@ -2,8 +2,11 @@ node_modules/
 out/
 release*/
 dist-web/
+deploy-web/
 dist/
 .env
+.env.online.local
 *.log
 .DS_Store
 Thumbs.db
+docs/contest/*.mp4
