@@ -30,6 +30,7 @@ import {
   AGENT_NAMES,
   DEMO_GOALS,
   DEMO_PROJECTS,
+  briefOf,
   buildDemo,
   composeWeekly,
   contentFor,
@@ -39,7 +40,6 @@ import {
   projectFiles,
   seeded,
   sumStats,
-  type DayStats,
   type DemoDay
 } from './data'
 
@@ -310,23 +310,12 @@ function stream(reqId: string, content: string, onDone: () => Report): void {
   timers.set(reqId, setTimeout(step, 650))
 }
 
-function customContent(day: DemoDay, date: string, prompt: string, stats: DayStats): string {
-  const k = day.knowledge
+function customContent(day: DemoDay, date: string): string {
   return `# ${date} 的自定义记录
 
-> 演示模式不会真的调用 AI，下面是按素材整理的版本。桌面版会把你的要求原样交给模型。
+> 以下为演示素材。桌面版会按你填写的要求撰写。
 
-**你的要求**：${prompt.trim().slice(0, 200)}
-
-## 今天做了什么
-${k.accomplishments.map((a) => `- ${a}`).join('\n')}
-
-## 结果与下一步
-${k.problems.length ? `遇到的问题：${k.problems.join('；')}` : '整体顺利，没有卡住的地方。'}
-下一步：${k.tomorrowFocus}。
-
----
-数据来源：${stats.agents.join(' / ')} · ${stats.conversations} 个会话 · ${stats.files} 个文件变化 · ${stats.commits} 次提交`
+${briefOf(day)}`
 }
 
 // ---------------------------------------------------------------- 导出与统计
@@ -337,7 +326,7 @@ function downloadMarkdown(report: Report): { canceled: boolean; filePath: string
     '<!-- ',
     `每日迹 FollowEveryday · ${report.date} · ${TEMPLATE_LABELS[report.template]}`,
     `生成时间：${new Date(report.createdAt).toLocaleString('zh-CN')}`,
-    `数据来源：${report.stats.agents.join(' / ') || '无'} · ${report.stats.conversations} 个会话 · ${report.stats.files} 个文件变化 · ${report.stats.commits} 次提交（示例数据）`,
+    '示例数据',
     '-->',
     ''
   ].join('\n')
@@ -439,7 +428,7 @@ export const mockApi = {
     const stats = dayStats(day)
     const content =
       template === 'custom'
-        ? customContent(day, date, payload.customPrompt ?? '', stats)
+        ? customContent(day, date)
         : (reports.find((r) => r.date === date && r.template === template)?.content ?? contentFor(day, date, template))
     const reqId = newReqId()
     stream(reqId, content, () => {
@@ -474,8 +463,7 @@ export const mockApi = {
       inRange,
       start,
       end,
-      demo.summaryOf,
-      goals.filter((g) => g.status === 'active')
+      demo.summaryOf
     )
     const stats = sumStats(inRange)
     const reqId = newReqId()

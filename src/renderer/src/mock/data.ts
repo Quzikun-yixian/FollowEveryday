@@ -139,7 +139,7 @@ const DEMO_DAYS: DemoDay[] = [
   {
     offset: 26,
     template: 'review',
-    summary: '读完比赛细则定下选题，用 Trae 从零搭起 Electron 骨架，跑通了第一个窗口。',
+    summary: '定下参赛选题，用对话和文件变化帮自己回顾一天。每日迹的第一个桌面窗口已经可以切换页面。',
     content: `# 今日复盘 · {{date}}
 
 参赛选题定了下来。每天关掉电脑以后，很难说清零散的对话和改动最后做成了什么。我想把这些痕迹整理成一份自己愿意回看的日报，给它起名叫「每日迹」。
@@ -148,7 +148,7 @@ const DEMO_DAYS: DemoDay[] = [
     knowledge: {
       tags: ['Electron', '项目启动', 'Trae', '比赛'],
       projects: ['FollowEveryday'],
-      accomplishments: ['定下参赛选题：把 AI 对话与文件变化整理成每日日报', '搭起 Electron + React + TypeScript 项目骨架并跑通窗口', '想清楚数据分层：本地读取、按"一天"聚合、本机存储'],
+      accomplishments: ['定下参赛选题，把对话和文件变化整理成每日工作记录', '每日迹已有可以打开并切换页面的桌面原型'],
       problems: ['窗口启动时闪白，背景色未与页面底色对齐'],
       mood: '兴奋',
       energy: 'high',
@@ -168,7 +168,7 @@ const DEMO_DAYS: DemoDay[] = [
     template: 'brief',
     summary: '摸清各家 AI 工具的本地记录：Trae 的对话库加密读不了，定下"导出后再读"的方案。',
     content: '',
-    note: '加密的库硬碰硬没有意义。让用户在 Trae 里把对话导出成文件，再关联那个文件夹——多一步导出，换来的是稳定和透明。',
+    note: '加密的库硬碰硬没有意义。把对话导出成文件，再关联那个文件夹——多一步导出，换来的是稳定和透明。',
     knowledge: {
       tags: ['采集器', '数据源', 'Trae', '调试'],
       projects: ['FollowEveryday'],
@@ -239,18 +239,18 @@ const DEMO_DAYS: DemoDay[] = [
   {
     offset: 20,
     template: 'review',
-    summary: '一整天都在和提示词较劲：立下五条铁律，写出三套日报模板。',
+    summary: '一整天都在和提示词较劲：定下"聊过算讨论、验证过才算完成"的标准，写出三套日报模板。',
     content: `# 今日复盘 · {{date}}
 
 给日报定下了一个判断标准：聊过的想法只记为讨论，有实际结果才写成完成。深度复盘、速览进度和日报头条都沿用这条规则，三种写法也都可以在设置里调整。`,
     knowledge: {
       tags: ['提示词工程', '防幻觉', '模板设计'],
       projects: ['FollowEveryday'],
-      accomplishments: ['定下系统提示词五条铁律，约束 AI 只写材料内的事实', '完成深度复盘、速览进度、日报头条三套模板', '设置页支持提示词覆盖，只保存与默认不同的部分'],
+      accomplishments: ['定下系统提示的选材标准：只写材料里确认过的事，尝试和完成分开写', '完成深度复盘、速览进度、日报头条三套模板', '设置页支持提示词覆盖，只保存与默认不同的部分'],
       problems: ['模板期数被 AI 算错，改为占位符由系统填充'],
       mood: '投入',
       energy: 'mid',
-      goals: [{ goalId: 'g-contest', progress: '提示词引擎完成：铁律 + 三套模板' }]
+      goals: [{ goalId: 'g-contest', progress: '提示词引擎完成：选材标准 + 三套模板' }]
     },
     sessions: [
       { agent: 'custom', title: '系统提示词里的防幻觉约束怎么写', turns: 7 },
@@ -319,7 +319,7 @@ const DEMO_DAYS: DemoDay[] = [
     knowledge: {
       tags: ['打包', '安装包', 'electron-builder', '导出'],
       projects: ['FollowEveryday'],
-      accomplishments: ['打出第一个 0.1.0 安装包', '在另一台电脑上完成从安装到生成日报的完整验证', '日报支持导出为 Markdown，并带上数据来源注释'],
+      accomplishments: ['在实验室另一台电脑上装好每日迹，并成功生成第一篇日报', '日报可以导出为 Markdown 供他人阅读'],
       problems: [],
       mood: '踏实',
       energy: 'high',
@@ -369,8 +369,7 @@ const DEMO_DAYS: DemoDay[] = [
       goals: [
         { goalId: 'g-paper', progress: '读完两篇力控文献，理清阻抗与导纳控制的区别' },
         { goalId: 'g-robot', progress: '底盘框架、电机座、轮组建模完成' }
-      ],
-      tomorrowFocus: '回去补完每日迹的设置页和导出'
+      ]
     },
     sessions: [{ agent: 'custom', title: '阻抗控制和导纳控制分别适合什么场景', turns: 4 }],
     memories: 2,
@@ -387,7 +386,7 @@ const DEMO_DAYS: DemoDay[] = [
     knowledge: {
       tags: ['设置页', '导出', '提醒'],
       projects: ['FollowEveryday'],
-      accomplishments: ['设置页支持一键检测各 AI 工具的会话目录', '日报可导出为 Markdown，并带上数据来源注释', '每晚定时提醒：昨天还没生成日报就发系统通知'],
+      accomplishments: ['设置页可以自动找到本机的会话记录', '日报支持导出为 Markdown，漏记时也能收到提醒'],
       problems: [],
       mood: '顺利',
       energy: 'mid',
@@ -636,8 +635,7 @@ const DEMO_DAYS: DemoDay[] = [
       goals: [
         { goalId: 'g-contest', progress: '收集导师反馈，明确实验记录场景' },
         { goalId: 'g-robot', progress: '向导师汇报课程设计进度' }
-      ],
-      tomorrowFocus: '用自定义要求写一篇实验记录'
+      ]
     },
     sessions: [
       { agent: 'custom', title: '实验记录类日报的自定义要求怎么写', turns: 4 },
@@ -672,8 +670,7 @@ const DEMO_DAYS: DemoDay[] = [
       goals: [
         { goalId: 'g-contest', progress: '验证自定义要求可覆盖实验记录场景' },
         { goalId: 'g-paper', progress: '补了综述提纲' }
-      ],
-      tomorrowFocus: '解决文件夹一多扫描就慢的问题'
+      ]
     },
     sessions: [
       { agent: 'custom', title: '实验记录的自定义要求模板', turns: 5 },
@@ -715,15 +712,14 @@ const DEMO_DAYS: DemoDay[] = [
     knowledge: {
       tags: ['性能优化', '时间预算', '日报头条', '周报', '打包'],
       projects: ['FollowEveryday', '机器人课程设计', '文献笔记'],
-      accomplishments: ['目录遍历加入时间预算，扫描耗时从五秒多降到一秒出头', '日报头条期数改由系统填充，不再算错', '基于周报草稿完成了发给导师的本周汇报', '整理好安装包与演示视频的准备清单'],
+      accomplishments: ['同一批文件夹从五秒多扫到一秒出头', '用每日迹的周报草稿整理了给导师的本周汇报'],
       problems: ['时间预算过紧会漏文件，调了三档'],
       mood: '高效',
       energy: 'high',
       goals: [
         { goalId: 'g-contest', progress: '解决扫描慢与期数问题，准备最终版安装包' },
         { goalId: 'g-habit', progress: '连续第 14 天留下记录' }
-      ],
-      tomorrowFocus: '打出最终版安装包，完整录一遍演示视频'
+      ]
     },
     sessions: [
       { agent: 'custom', title: '目录遍历增加时间预算，到点即返回', turns: 7 },
@@ -782,63 +778,19 @@ export function dayStats(day: DemoDay): DayStats {
 }
 
 export function briefOf(day: DemoDay): string {
-  const lines = day.knowledge.accomplishments.map((a) => `- ${a}`)
-  for (const p of day.knowledge.problems) lines.push(`- ${p}`)
-  lines.push('', `明天：${day.knowledge.tomorrowFocus}`)
-  return lines.join('\n')
+  return day.knowledge.accomplishments.map((item) => `- ${item}`).join('\n')
 }
 
-function composeReview(day: DemoDay, date: string): string {
-  const k = day.knowledge
-  const stuck = k.problems.length ? k.problems.join('；').replace(/([^。！？])$/, '$1。') : '挺顺的。'
-  return `# 今日复盘 · ${date}
-
-## 今天整体在忙什么
-${day.summary}
-
-## 做成了什么
-${k.accomplishments.join('\n\n')}
-
-## 值得记下的细节
-${day.note ?? '今天主要是把事情往前推，没有特别需要记下的结论。'}
-
-## 卡住的地方
-${stuck}
-
-## 明天
-- ${k.tomorrowFocus}`
-}
-
-function composeNewspaper(day: DemoDay, date: string, stats: DayStats): string {
-  const k = day.knowledge
-  const rest = k.accomplishments.slice(1).map((a) => `- ${a}`).join('\n')
-  return `【每日迹日报】${date} · 第 ${dayOfYear(date)} 期
-
-# ${day.summary}
-
-> ${k.accomplishments[0] ?? '又是留下痕迹的一天。'}
-
-${rest}
-
-**数字速览**：${stats.conversations} 个 AI 会话 · ${stats.files} 个文件变化 · ${stats.commits} 次提交
-
-**明日预告**：${k.tomorrowFocus}。`
-}
-
-/** 取某天某模板的正文：优先现成的，其次按素材合成 */
+/** Web 版优先展示编辑过的示例，其他版式使用同一天的素材。 */
 export function contentFor(day: DemoDay, date: string, template: TemplateId): string {
-  const stats = dayStats(day)
-  const raw =
-    template === 'custom'
-      ? ''
-      : (day.alt?.[template as DemoTemplate] ?? (day.template === template ? day.content : ''))
-  const body = raw || (template === 'brief' ? briefOf(day) : template === 'newspaper' ? composeNewspaper(day, date, stats) : composeReview(day, date))
-  return body
-    .replaceAll('{{date}}', date)
-    .replaceAll('{{dayOfYear}}', String(dayOfYear(date)))
-    .replaceAll('{{sessions}}', String(stats.conversations))
-    .replaceAll('{{files}}', String(stats.files))
-    .replaceAll('{{commits}}', String(stats.commits))
+  const written = day.alt?.[template as DemoTemplate] || (day.template === template ? day.content : '')
+  if (written) return written.replaceAll('{{date}}', date).replaceAll('{{dayOfYear}}', String(dayOfYear(date)))
+  if (template === 'brief') return briefOf(day)
+  if (template === 'newspaper') {
+    const [headline, ...other] = day.knowledge.accomplishments
+    return [`【每日迹日报】${date} · 第 ${dayOfYear(date)} 期`, `# ${headline || day.summary}`, day.note, ...other].filter(Boolean).join('\n\n')
+  }
+  return [`# 今日复盘 · ${date}`, day.summary, day.note].filter(Boolean).join('\n\n')
 }
 
 export function extractTitle(content: string, fallback: string): string {
@@ -865,8 +817,7 @@ export function composeWeekly(
   reports: Report[],
   start: string,
   end: string,
-  summaryOf: (date: string) => string | undefined,
-  activeGoals: Goal[]
+  summaryOf: (date: string) => string | undefined
 ): string {
   const byDate = new Map(reports.map((r) => [r.date, r]))
   const rows: string[] = []
@@ -888,8 +839,6 @@ export function composeWeekly(
       for (const t of k.tags) tags.set(t, (tags.get(t) ?? 0) + 1)
       energy[k.energy]++
       for (const p of k.problems) problems.add(p)
-    } else {
-      rows.push(`| ${md} | 没留下记录 | — |`)
     }
     cursor = addDays(cursor, 1)
   }
@@ -903,11 +852,6 @@ export function composeWeekly(
     energy.low > 0
       ? `有 ${energy.low} 天状态偏低，${energy.high} 天精力充沛，节奏不算均匀。`
       : `${energy.high} 天精力充沛，整体节奏比较稳。`
-
-  const latest = reports[reports.length - 1]?.knowledge
-  const next = [`- ${latest?.tomorrowFocus || '先补上一篇日报，把节奏找回来。'}`]
-  activeGoals.slice(0, 2).forEach((g) => next.push(`- 推进目标：${g.title}`))
-  while (next.length < 3) next.push('- 留一个完整的晚上休息')
 
   return `# 本周回顾 · ${start} ~ ${end}
 
@@ -932,10 +876,7 @@ ${
   problems.size
     ? `这几天记录到的小插曲：${[...problems].slice(0, 2).join('；').replace(/([^。！？])$/, '$1。')}`
     : '这一周没有记录到卡住的地方。'
-}
-
-## 下周先做这三件
-${next.join('\n')}`
+}`
 }
 
 // ---------------------------------------------------------------- 组装
@@ -979,7 +920,7 @@ export function buildDemo(): Demo {
     const start = dateAgo(offset + 6)
     const inRange = reports.filter((r) => r.date >= start && r.date <= end)
     if (inRange.length === 0) continue
-    const content = composeWeekly(inRange, start, end, summaryOf, DEMO_GOALS.filter((g) => g.status === 'active'))
+    const content = composeWeekly(inRange, start, end, summaryOf)
     reports.push({
       id: `demo-${end}-weekly`,
       date: end,

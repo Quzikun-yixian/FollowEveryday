@@ -1,12 +1,10 @@
 // Web 演示模式的技能树
 // 规则是确定的：日报标签 → 技能。所以无论内置示例还是评审现场生成的日报，都会立刻让对应的叶子长大。
-// 真实的桌面版由 AI 做归类、去重和串并联（见主进程 skills.ts），这里只是把同一套数据"种"出来。
+// 桌面版由 AI 做归类、去重（见主进程 skills.ts），演示版用内置映射。
 import type {
   GrowthEntry,
   Report,
   SkillGrowthEvent,
-  SkillLink,
-  SkillLinkKind,
   SkillNode,
   SkillTree
 } from '../../../shared/types'
@@ -135,26 +133,6 @@ const KEYWORDS: [string, string][] = [
   ['采集', 'conv']
 ]
 
-/** 串：from 是 to 的基础；并：两者互相配合 */
-const LINKS: [string, string, SkillLinkKind, string][] = [
-  ['conv', 'reportgen', 'series', '会话素材是日报的原材料'],
-  ['file', 'reportgen', 'series', '文件变化补上另一半素材'],
-  ['prompt', 'reportgen', 'series', '提示词决定日报怎么写'],
-  ['prompt', 'extract', 'series', '同一套约束用到知识提取'],
-  ['conv', 'file', 'parallel', '两路采集并行推进'],
-  ['electron', 'pack', 'series', '先能跑起来，才谈得上打包'],
-  ['git', 'pack', 'series', '版本管好了，发布才不乱'],
-  ['pack', 'demo', 'parallel', '桌面版与演示版同步迭代'],
-  ['pack', 'ux', 'parallel', '一边换机验证，一边打磨体验'],
-  ['collect', 'debug', 'series', '采集越复杂，越要会排查'],
-  ['solid', 'asm', 'series', '先有零件，才能装配'],
-  ['asm', 'course', 'series', '装配过关，课程设计才推得动'],
-  ['lit', 'control', 'series', '读懂文献，才分得清控制策略'],
-  ['control', 'course', 'series', '控制方案最终用在课程设计里'],
-  ['lit', 'solid', 'parallel', '读文献和建模交替进行'],
-  ['labnote', 'present', 'parallel', '记录越勤，汇报越顺']
-]
-
 // ---------------------------------------------------------------- 派生
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -214,15 +192,6 @@ function derive(reports: Report[]): SkillTree {
     [...nodes.values()].filter((n) => n.parentId === `s-${key}`).reduce((n, c) => n + weight(c.id.slice(2)), 0)
   for (const n of nodes.values()) if (n.evidence.length === 0) n.xp = weight(n.id.slice(2))
 
-  const links: SkillLink[] = []
-  for (const [from, to, kind, note] of LINKS) {
-    const a = nodes.get(from)
-    const b = nodes.get(to)
-    if (!a || !b) continue
-    const bornAt = a.born > b.born ? a.born : b.born
-    links.push({ id: `l-${from}-${to}`, from: a.id, to: b.id, kind, note, createdAt: parseDate(bornAt).getTime() })
-  }
-
   // 生长记录：按天汇总
   const byDate = new Map<string, { sprouted: Set<string>; grown: Set<string>; ids: string[] }>()
   for (const [key, list] of hit) {
@@ -238,20 +207,18 @@ function derive(reports: Report[]): SkillTree {
     .map(([date, e], i) => {
       const sprouted = [...e.sprouted]
       const grown = [...e.grown]
-      const linked = links.filter((l) => [l.from, l.to].some((id) => sprouted.includes(id.slice(2)))).length
       return {
         id: `g-${date}-${i}`,
         date,
         reportIds: e.ids,
         sprouted: sprouted.map((k) => `s-${k}`),
         grown: grown.map((k) => `s-${k}`),
-        linked,
         summary: summarize(sprouted.map(nameOf), grown.map(nameOf)),
         at: parseDate(date).getTime() + 23 * 3600_000
       }
     })
 
-  return { nodes: [...nodes.values()], links, log, appliedReportIds: dailyIds(reports), updatedAt: Date.now() }
+  return { nodes: [...nodes.values()], log, appliedReportIds: dailyIds(reports), updatedAt: Date.now() }
 }
 
 function dailyIds(reports: Report[]): string[] {
@@ -353,7 +320,6 @@ export function growthFor(report: Report, all: Report[]): SkillGrowthEvent {
   return {
     sprouted: sprouted.length,
     grown: grown.length,
-    linked: 0,
     summary: summarize(
       sprouted.map((k) => DEFS.find((d) => d.key === k)?.name ?? k),
       grown.map((k) => DEFS.find((d) => d.key === k)?.name ?? k)

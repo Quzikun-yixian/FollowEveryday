@@ -1,6 +1,6 @@
 // 技能树右侧面板：未选中时看整体，选中时看这一片叶子是怎么长出来的
 import { Fragment, useMemo, useState } from 'react'
-import { ChevronRight, CornerUpRight, PenLine, Scissors, Sprout } from 'lucide-react'
+import { ArrowLeft, ChevronRight, CornerUpRight, PenLine, Scissors } from 'lucide-react'
 import { SKILL_LEVELS, skillLevelName } from '../../../../shared/types'
 import type { SkillTree } from '../../../../shared/types'
 import { addDays, fmtDate } from '../../util'
@@ -12,6 +12,7 @@ interface Props {
   layout: TreeLayout
   selectedId: string | null
   onSelect: (id: string) => void
+  onClear: () => void
   onFlash: (ids: string[]) => void
   onMove: (id: string, parentId: string | null) => Promise<void>
   onArchive: (id: string) => Promise<void>
@@ -22,7 +23,7 @@ interface Props {
 export default function DetailPanel(props: Props) {
   const selected = props.selectedId ? props.layout.byId.get(props.selectedId) ?? null : null
   return (
-    <aside className="st-side">
+    <aside className="st-side" aria-label={selected ? '技能详情' : '成长概览'}>
       {selected ? <Selected key={selected.id} {...props} node={selected} /> : <Overview {...props} />}
     </aside>
   )
@@ -45,57 +46,54 @@ function Overview({ tree, layout, onSelect, onFlash }: Props) {
   const log = tree.log.slice(0, 5)
 
   return (
-    <div>
-      <div className="st-count">
-        <strong>{nodes.length}</strong>
-        <span>项技能</span>
+    <>
+      <header className="st-overview">
+        <h3 className="serif">成长概览</h3>
+        <dl className="st-stats">
+          <div><dt>技能节点</dt><dd>{nodes.length}</dd></div>
+          <div><dt>领域</dt><dd>{domains.length}</dd></div>
+          <div><dt>实践次数</dt><dd>{practices}</dd></div>
+        </dl>
+        <p className="st-week">本周新增 <strong>{weekNew}</strong> 个节点</p>
+      </header>
+
+      <div className="st-side-body">
+        <section className="st-sec">
+          <h4 className="st-sec-title">活跃领域</h4>
+          <ul className="st-branches">
+            {branches.map((b) => (
+              <li key={b.id}>
+                <button className="st-branch-row" onClick={() => onSelect(b.id)} title={`选中「${b.name}」`}>
+                  <span className="st-branch-meta">
+                    <i className="st-branch-dot" style={{ background: b.color }} />
+                    <span className="st-branch-name">{b.name}</span>
+                    <span className="st-branch-count">{b.leaves} 片叶子</span>
+                  </span>
+                  <span className="st-bar" aria-hidden="true">
+                    <i style={{ width: `${(b.leaves / maxLeaves) * 100}%`, background: b.color }} />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="st-sec">
+          <h4 className="st-sec-title">最近生长</h4>
+          <ul className="st-log">
+            {log.map((e) => (
+              <li key={e.id}>
+                <button className="st-log-row" onClick={() => onFlash(e.sprouted.length ? e.sprouted : e.grown)} title="让这次长出的叶子闪一下">
+                  <time className="st-log-date" dateTime={e.date}>{e.date.slice(5)}</time>
+                  <span className="st-log-text">{e.summary}</span>
+                </button>
+              </li>
+            ))}
+            {log.length === 0 && <li className="st-empty-note">还没有生长记录</li>}
+          </ul>
+        </section>
       </div>
-      <p className="st-count-sub">
-        {domains.length} 个领域 · 累计 {practices} 次实践
-      </p>
-
-      <div className="st-week">
-        <strong>{weekNew}</strong>
-        <span>本周新长出</span>
-      </div>
-
-      <section className="st-sec">
-        <h4 className="st-sec-title">最繁茂的分支</h4>
-        <ul className="st-branches">
-          {branches.map((b, i) => (
-            <li key={b.id}>
-              <button className="st-branch-row" onClick={() => onSelect(b.id)} title={`选中「${b.name}」`}>
-                <span className="st-branch-rank">{i + 1}</span>
-                <span className="st-branch-name">{b.name}</span>
-                <span className="st-branch-count">{b.leaves} 叶</span>
-              </button>
-              <div className="st-bar">
-                <i style={{ width: `${(b.leaves / maxLeaves) * 100}%`, background: b.color }} />
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="st-sec">
-        <h4 className="st-sec-title">
-          <Sprout size={13} /> 最近生长
-        </h4>
-        <ul className="st-log">
-          {log.map((e) => (
-            <li key={e.id}>
-              <button className="st-log-row" onClick={() => onFlash(e.sprouted.length ? e.sprouted : e.grown)} title="让这次长出的叶子闪一下">
-                <span className="st-log-date">{e.date.slice(5)}</span>
-                <span className="st-log-text">{e.summary}</span>
-              </button>
-            </li>
-          ))}
-          {log.length === 0 && <li className="st-empty-note">还没有生长记录</li>}
-        </ul>
-      </section>
-
-      <p className="st-tip">点一片叶子，看它是怎么长出来的。</p>
-    </div>
+    </>
   )
 }
 
@@ -103,6 +101,7 @@ function Selected({
   layout,
   node,
   onSelect,
+  onClear,
   onMove,
   onArchive,
   onRename,
@@ -111,27 +110,8 @@ function Selected({
   const chain = pathToRoot(layout, node.id)
   const level = SKILL_LEVELS.find((l) => l.level === node.level)!
   const next = SKILL_LEVELS.find((l) => l.level === node.level + 1)
-  const progress = next ? Math.min(1, (node.node.xp - level.min) / (next.min - level.min)) : 1
+  const progress = next ? Math.min(1, Math.max(0, (node.node.xp - level.min) / (next.min - level.min))) : 1
   const remain = next ? next.min - node.node.xp : 0
-
-  const relations = useMemo(() => {
-    const supports: LayoutNode[] = []
-    const builtOn: LayoutNode[] = []
-    const parallel: LayoutNode[] = []
-    for (const l of layout.links) {
-      const a = layout.byId.get(l.from)
-      const b = layout.byId.get(l.to)
-      if (!a || !b) continue
-      if (l.kind === 'series') {
-        if (l.from === node.id) supports.push(b)
-        if (l.to === node.id) builtOn.push(a)
-      } else {
-        if (l.from === node.id) parallel.push(b)
-        else if (l.to === node.id) parallel.push(a)
-      }
-    }
-    return { supports, builtOn, parallel }
-  }, [layout, node.id])
 
   const evidence = useMemo(() => [...node.node.evidence].sort((a, b) => b.date.localeCompare(a.date)), [node])
   const [showAll, setShowAll] = useState(false)
@@ -169,11 +149,10 @@ function Selected({
     await onArchive(node.id)
   }
 
-  const relCount = relations.supports.length + relations.builtOn.length + relations.parallel.length
-
   return (
-    <div>
-      <nav className="st-crumbs" aria-label="上级路径">
+    <div className="st-side-body st-selected">
+      <button className="st-back" onClick={onClear}><ArrowLeft size={14} /> 成长概览</button>
+      {chain.length > 1 && <nav className="st-crumbs" aria-label="上级路径">
         {chain.slice(0, -1).map((id, i) => (
           <Fragment key={id}>
             {i > 0 && <ChevronRight className="st-crumb-sep" size={11} />}
@@ -182,7 +161,7 @@ function Selected({
             </button>
           </Fragment>
         ))}
-      </nav>
+      </nav>}
 
       {renaming ? (
         <div className="st-rename">
@@ -232,21 +211,13 @@ function Selected({
       {node.node.note && <p className="st-note">{node.node.note}</p>}
 
       <section className="st-sec">
-        <h4 className="st-sec-title">关系</h4>
-        <RelationRow label="打基础 →" items={relations.supports} onSelect={onSelect} />
-        <RelationRow label="建立在" items={relations.builtOn} onSelect={onSelect} />
-        <RelationRow label="并行" items={relations.parallel} onSelect={onSelect} />
-        {relCount === 0 && <p className="st-empty-note">还没有和别的技能连起来</p>}
-      </section>
-
-      <section className="st-sec">
         <h4 className="st-sec-title">
-          证据 <span>{evidence.length}</span>
+          日报证据 <span>{evidence.length}</span>
         </h4>
         <ul className="st-evidence">
           {(showAll ? evidence : evidence.slice(0, 6)).map((e, i) => (
             <li key={`${e.reportId}-${i}`}>
-              <span className="st-ev-date">{e.date.slice(5)}</span>
+              <time className="st-ev-date" dateTime={e.date}>{e.date.slice(5)}</time>
               <span className="st-ev-text">{e.text}</span>
             </li>
           ))}
@@ -302,22 +273,6 @@ function Selected({
           <Scissors size={13} /> 修剪
         </button>
       </div>
-    </div>
-  )
-}
-
-function RelationRow({ label, items, onSelect }: { label: string; items: LayoutNode[]; onSelect: (id: string) => void }) {
-  if (items.length === 0) return null
-  return (
-    <div className="st-rel">
-      <span className="st-rel-label">{label}</span>
-      <span className="st-rel-items">
-        {items.map((n) => (
-          <button key={n.id} className="st-rel-btn" onClick={() => onSelect(n.id)} title={n.node.note}>
-            {n.node.name}
-          </button>
-        ))}
-      </span>
     </div>
   )
 }

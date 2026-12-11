@@ -242,18 +242,6 @@ export interface SkillNode {
   archived?: boolean
 }
 
-/** 串：from 是 to 的基础/前置；并：两者互相配合、并行推进 */
-export type SkillLinkKind = 'series' | 'parallel'
-
-export interface SkillLink {
-  id: string
-  from: string
-  to: string
-  kind: SkillLinkKind
-  note?: string
-  createdAt: number
-}
-
 /** 一次生长（一篇日报，或重新培育时的一个小批次） */
 export interface GrowthEntry {
   id: string
@@ -262,7 +250,6 @@ export interface GrowthEntry {
   reportIds: string[]
   sprouted: string[]
   grown: string[]
-  linked: number
   /** 给用户看的一句话 */
   summary: string
   at: number
@@ -270,7 +257,6 @@ export interface GrowthEntry {
 
 export interface SkillTree {
   nodes: SkillNode[]
-  links: SkillLink[]
   /** 生长记录，新的在前 */
   log: GrowthEntry[]
   appliedReportIds: string[]
@@ -279,11 +265,10 @@ export interface SkillTree {
   pendingReports?: number
 }
 
-/** AI 返回的一组"栽培操作"：在已有树上长一长、发新芽、连关系、挪位置、并重复 */
+/** AI 返回的一组"栽培操作"：在已有树上长一长、发新芽、挪位置、并重复 */
 export interface SkillOps {
   grow: { nodeId: string; evidence: string; note?: string }[]
   sprout: { name: string; parentId: string | null; evidence: string; note?: string }[]
-  link: { from: string; to: string; kind: SkillLinkKind; note?: string }[]
   move: { nodeId: string; parentId: string; reason?: string }[]
   merge: { fromId: string; intoId: string; reason?: string }[]
   summary: string
@@ -294,7 +279,6 @@ export interface SkillGrowthEvent {
   summary: string
   sprouted: number
   grown: number
-  linked: number
   /** 这次没长出来时的原因；有值代表失败，之后进来会自动重试 */
   error?: string
   /** 处理完这一批后，还剩多少篇日报没种 */

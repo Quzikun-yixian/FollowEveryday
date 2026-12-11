@@ -1,21 +1,21 @@
 // 技能树的径向整洁布局
 // 不做力导向：以虚拟中心为根，360° 按子树的叶子数分配角度，半径按层数递增，
 // 子节点顺序固定（born 升序 → id），结构变化时只有真正变动的部分会移动。
-import type { SkillLinkKind, SkillNode, SkillTree } from '../../../../shared/types'
+import type { SkillNode, SkillTree } from '../../../../shared/types'
 import { skillLevel } from '../../../../shared/types'
 
 /** 领域配色，按领域序号取 */
-export const DOMAIN_COLORS = ['#b5432a', '#3d6b5e', '#8a6d2f', '#4a5d8a', '#7a4a6b', '#3f7a52']
+const DOMAIN_COLORS = ['#4a7457', '#a3624e', '#967135', '#4c7485', '#7f6080', '#747848']
 /** 中心到第一层的距离，之后每深一层加这么多 */
-const R0 = 112
-const R_STEP = 108
+const R0 = 102
+const R_STEP = 91
 /** 三级叶子的基准长度，乘以等级缩放得到实际长度 */
-export const LEAF_LEN = 54
+export const LEAF_LEN = 39
 /** 一级「破土的芽」的小叶长度 */
-export const SPROUT_LEN = 19
+export const SPROUT_LEN = 17
 const LEVEL_SCALE: Record<number, number> = { 1: 0, 2: 0.72, 3: 0.8, 4: 1, 5: 1.22 }
 /** 叶片的底色：向所属领域色偏一点，一眼能分清哪几枝是一家 */
-const LEAF_BASE: [number, number, number] = [96, 136, 78]
+const LEAF_BASE: [number, number, number] = [120, 153, 99]
 
 export interface LabelBox {
   x0: number
@@ -55,34 +55,18 @@ export interface LayoutNode {
   leaf: { fill: string; fillHi: string; fillSel: string; stroke: string }
 }
 
-export interface LayoutLink {
-  id: string
-  from: string
-  to: string
-  kind: SkillLinkKind
-  note?: string
-  d: string
-  mx: number
-  my: number
-  /** 备注上下错开的距离 */
-  noteDy: number
-}
-
 export interface TreeLayout {
   nodes: LayoutNode[]
   byId: Map<string, LayoutNode>
-  links: LayoutLink[]
-  /** 每层一圈年轮的半径 */
+  /** 层级参考环 */
   rings: number[]
-  paperR: number
-  /** 纸面与标签一起的边界，适配容器时用它 */
+  /** 树与标签的可见边界 */
   bounds: { minX: number; minY: number; maxX: number; maxY: number }
-  maxDepth: number
   leafCounts: Map<string, number>
 }
 
 /** 估算文字宽度：中日韩字符按全宽，其余按半宽 */
-export function estimateWidth(text: string, cjk: number, latin: number): number {
+function estimateWidth(text: string, cjk: number, latin: number): number {
   let w = 0
   for (const ch of text) w += ch.charCodeAt(0) > 0x2e7f ? cjk : latin
   return w
@@ -110,7 +94,7 @@ const BLACK: [number, number, number] = [0, 0, 0]
 const WHITE: [number, number, number] = [255, 255, 255]
 
 function leafColors(domainColor: string): LayoutNode['leaf'] {
-  const fill = mix(LEAF_BASE, hexRgb(domainColor), 0.26)
+  const fill = mix(LEAF_BASE, hexRgb(domainColor), 0.62)
   return {
     fill: rgb(fill),
     fillHi: rgb(mix(fill, WHITE, 0.18)),
@@ -120,22 +104,22 @@ function leafColors(domainColor: string): LayoutNode['leaf'] {
 }
 
 function labelGap(n: LayoutNode): number {
-  if (n.depth === 1) return 34
-  if (n.depth === 2) return 15
+  if (n.depth === 1) return 28
+  if (n.children.length) return 15
   if (n.level === 1) return SPROUT_LEN + 11
   return LEAF_LEN * n.scale + 8
 }
 
 /** 叶子（或芽）是斜着长的：用一个圆把它占的范围框住，center 是圆心到节点的距离 */
 function leafReach(n: LayoutNode): { center: number; r: number } | null {
-  if (n.depth < 3) return null
+  if (n.depth === 1 || n.children.length) return null
   const len = n.level === 1 ? SPROUT_LEN : LEAF_LEN * n.scale
   return { center: len * 0.5, r: len * 0.5 + 3 }
 }
 
 function placeLabel(n: LayoutNode): void {
   const isDomain = n.depth === 1
-  const w = estimateWidth(n.node.name, isDomain ? 14.5 : 13, isDomain ? 7.8 : 7.1) + (isDomain ? 10 : 6)
+  const w = estimateWidth(n.node.name, isDomain ? 17 : 15, isDomain ? 9.4 : 8.5) + 6
   const gap = labelGap(n)
   // 标签画在节点 <g> 里，坐标是相对节点的；box 用绝对坐标，方便算边界与避让
   const px = n.ux * (gap + n.extra)
@@ -150,7 +134,7 @@ function placeLabel(n: LayoutNode): void {
   if (!vertical) {
     anchor = n.ux > 0 ? 'start' : 'end'
     x = px
-    y = py + 4
+    y = py + (n.children.length && !isDomain ? (n.uy < 0 ? -7 : 15) : 4)
     // 标签是水平摆放的，叶子却斜着长：要从叶子占据的圆外面再起笔，免得头一个字压在叶尖上
     if (reach) {
       const dy = y - cy
@@ -171,7 +155,7 @@ function placeLabel(n: LayoutNode): void {
     y,
     anchor,
     w,
-    box: { x0: n.x + x0, y0: n.y + y - 12, x1: n.x + x0 + w, y1: n.y + y + 5 }
+    box: { x0: n.x + x0, y0: n.y + y - 16, x1: n.x + x0 + w, y1: n.y + y + 5 }
   }
 }
 
@@ -196,24 +180,6 @@ function resolveLabels(nodes: LayoutNode[]): void {
     }
     if (!moved) break
   }
-}
-
-/** Catmull-Rom 折线 → 三次贝塞尔，让关系线贴着树枝平滑地走 */
-function smoothPath(pts: { x: number; y: number }[]): string {
-  const f = (v: number): number => Math.round(v * 100) / 100
-  if (pts.length < 2) return ''
-  if (pts.length === 2) return `M ${f(pts[0].x)} ${f(pts[0].y)} L ${f(pts[1].x)} ${f(pts[1].y)}`
-  const d: string[] = [`M ${f(pts[0].x)} ${f(pts[0].y)}`]
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i - 1] ?? pts[i]
-    const p1 = pts[i]
-    const p2 = pts[i + 1]
-    const p3 = pts[i + 2] ?? p2
-    d.push(
-      `C ${f(p1.x + (p2.x - p0.x) / 6)} ${f(p1.y + (p2.y - p0.y) / 6)} ${f(p2.x - (p3.x - p1.x) / 6)} ${f(p2.y - (p3.y - p1.y) / 6)} ${f(p2.x)} ${f(p2.y)}`
-    )
-  }
-  return d.join(' ')
 }
 
 export function buildLayout(tree: SkillTree): TreeLayout {
@@ -264,7 +230,7 @@ export function buildLayout(tree: SkillTree): TreeLayout {
     leafCounts.set(id, sum)
     return sum
   }
-  const totalLeaves = roots.reduce((s, r) => s + countLeaves(r), 0)
+  roots.forEach(countLeaves)
 
   const depthOf = new Map<string, number>()
   const domainOf = new Map<string, string>()
@@ -289,9 +255,13 @@ export function buildLayout(tree: SkillTree): TreeLayout {
       cur += span
     }
   }
-  let cursor = -Math.PI / 2
+  // 让较小的领域也有独立空间，领域内仍按叶子数分配弧度。
+  const rootWeight = (id: string): number => Math.sqrt(leafCounts.get(id)!)
+  const totalWeight = roots.reduce((sum, id) => sum + rootWeight(id), 0)
+  const sweep = roots.length === 1 ? Math.PI * 0.9 : Math.PI * 2
+  let cursor = roots.length === 1 ? -Math.PI / 2 - sweep / 2 : -Math.PI / 2
   for (const r of roots) {
-    const span = (2 * Math.PI * leafCounts.get(r)!) / totalLeaves
+    const span = sweep * rootWeight(r) / totalWeight
     assign(r, cursor, cursor + span)
     cursor += span
   }
@@ -335,136 +305,23 @@ export function buildLayout(tree: SkillTree): TreeLayout {
   const rings = Array.from({ length: maxDepth }, (_, i) => R0 + i * R_STEP)
 
   // 内容边界：所有节点、叶子与标签
-  let minX = -R0
-  let maxX = R0
-  let minY = -R0
-  let maxY = R0
+  let minX = -160
+  let maxX = 160
+  let minY = -80
+  let maxY = roots.length === 1 ? 52 : 80
   for (const n of raw) {
     const b = n.label.box
-    minX = Math.min(minX, b.x0)
-    maxX = Math.max(maxX, b.x1)
-    minY = Math.min(minY, b.y0)
-    maxY = Math.max(maxY, b.y1)
+    const reach = leafReach(n) ?? { center: 0, r: n.depth === 1 ? 25 : 12 }
+    const cx = n.x + n.ux * reach.center
+    const cy = n.y + n.uy * reach.center
+    minX = Math.min(minX, b.x0, cx - reach.r)
+    maxX = Math.max(maxX, b.x1, cx + reach.r)
+    minY = Math.min(minY, b.y0, cy - reach.r)
+    maxY = Math.max(maxY, b.y1, cy + reach.r)
   }
-  const halfH = Math.max(-minY, maxY)
-  const maxNodeR = R0 + (maxDepth - 1) * R_STEP
-  // 圆形纸面：至少容下最外层枝叶，并包住上下方向的标签
-  const paperR = Math.max(maxNodeR + 52, halfH + 16)
-  const bounds = {
-    minX: Math.min(-paperR, minX - 10),
-    maxX: Math.max(paperR, maxX + 10),
-    minY: Math.min(-paperR, minY - 10),
-    maxY: Math.max(paperR, maxY + 10)
-  }
-
+  const bounds = { minX, maxX, minY, maxY }
   const byId = new Map(raw.map((n) => [n.id, n]))
-  const f = (v: number): number => Math.round(v * 100) / 100
-
-  /** 自己 → … → 根 的祖先链 */
-  const chainOf = (id: string): string[] => {
-    const out: string[] = []
-    const guard = new Set<string>()
-    let cur: string | undefined = id
-    while (cur && !guard.has(cur)) {
-      guard.add(cur)
-      out.push(cur)
-      cur = byId.get(cur)?.parentId ?? undefined
-    }
-    return out
-  }
-
-  const links: LayoutLink[] = []
-  for (const l of tree.links) {
-    const a = byId.get(l.from)
-    const b = byId.get(l.to)
-    if (!a || !b) continue
-    const ca = chainOf(l.from)
-    const cb = chainOf(l.to)
-    const posB = new Map(cb.map((id, i) => [id, i]))
-    let lca: string | null = null
-    let ia = 0
-    for (let i = 0; i < ca.length; i++) {
-      if (posB.has(ca[i])) {
-        lca = ca[i]
-        ia = i
-        break
-      }
-    }
-    const pts: { x: number; y: number }[] = []
-    if (lca) {
-      for (let i = 0; i <= ia; i++) pts.push(byId.get(ca[i])!)
-      const ib = posB.get(lca)!
-      for (let i = ib - 1; i >= 0; i--) pts.push(byId.get(cb[i])!)
-    } else {
-      // 跨领域：先沿 A 的枝回到领域，再从两个领域之间穿过去，接上 B 的枝
-      for (const id of ca) pts.push(byId.get(id)!)
-      const ra = byId.get(ca[ca.length - 1])!
-      const rb = byId.get(cb[cb.length - 1])!
-      let da = rb.angle - ra.angle
-      while (da > Math.PI) da -= Math.PI * 2
-      while (da < -Math.PI) da += Math.PI * 2
-      const mid = ra.angle + da / 2
-      pts.push({ x: Math.cos(mid) * 62, y: Math.sin(mid) * 62 })
-      for (const id of [...cb].reverse()) pts.push(byId.get(id)!)
-    }
-    // 两端收一点，别压在节点脸上
-    const shrink = (p: { x: number; y: number }, q: { x: number; y: number }, d: number) => {
-      const len = Math.hypot(q.x - p.x, q.y - p.y)
-      if (len <= d) return { x: p.x, y: p.y }
-      const t = d / len
-      return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }
-    }
-    if (pts.length > 2) {
-      pts[0] = shrink(pts[0], pts[1], 12)
-      pts[pts.length - 1] = shrink(pts[pts.length - 1], pts[pts.length - 2], 14)
-    }
-    const m1 = pts[Math.floor((pts.length - 1) / 2)]
-    const m2 = pts[Math.ceil((pts.length - 1) / 2)]
-    // 备注挂在靠目标一端：中点往往落在领域枢纽上，那里最挤
-    let total = 0
-    const segLen: number[] = []
-    for (let i = 1; i < pts.length; i++) {
-      const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-      segLen.push(d)
-      total += d
-    }
-    let want = total * 0.74
-    let anchor = { x: (m1.x + m2.x) / 2, y: (m1.y + m2.y) / 2 }
-    for (let i = 0; i < segLen.length; i++) {
-      if (want <= segLen[i]) {
-        const t = segLen[i] > 0 ? want / segLen[i] : 0
-        anchor = {
-          x: pts[i].x + (pts[i + 1].x - pts[i].x) * t,
-          y: pts[i].y + (pts[i + 1].y - pts[i].y) * t
-        }
-        break
-      }
-      want -= segLen[i]
-    }
-    links.push({
-      id: l.id,
-      from: l.from,
-      to: l.to,
-      kind: l.kind,
-      note: l.note,
-      d: smoothPath(pts),
-      mx: anchor.x,
-      my: anchor.y,
-      noteDy: 0
-    })
-  }
-
-  // 备注避让：中点挨得近的备注上下错开，免得叠成一团
-  const noted = links.filter((l) => l.note)
-  for (let i = 0; i < noted.length; i++) {
-    for (let j = 0; j < i; j++) {
-      const a = noted[j]
-      const b = noted[i]
-      if (Math.abs(a.mx - b.mx) < 120 && Math.abs(a.my - b.my) < 28) b.noteDy = Math.max(b.noteDy, a.noteDy + 21)
-    }
-  }
-
-  return { nodes: raw, byId, links, rings, paperR, bounds, maxDepth, leafCounts }
+  return { nodes: raw, byId, rings, bounds, leafCounts }
 }
 
 /** 从领域到自己的路径（含自己） */

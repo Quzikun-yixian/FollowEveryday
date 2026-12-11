@@ -23,7 +23,6 @@ export default function SkillTree() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [showLinks, setShowLinks] = useState(true)
   const [sproutIds, setSproutIds] = useState<Set<string>>(new Set())
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set())
   const [centerReq, setCenterReq] = useState<{ id: string; token: number } | null>(null)
@@ -102,20 +101,13 @@ export default function SkillTree() {
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q || !layout) return []
-    return layout.nodes
-      .filter((n) => n.node.name.toLowerCase().includes(q) || (n.node.aliases ?? []).some((a) => a.toLowerCase().includes(q)))
-      .slice(0, 8)
+    return layout.nodes.filter(
+      (n) => n.node.name.toLowerCase().includes(q) || n.node.aliases?.some((a) => a.toLowerCase().includes(q))
+    )
   }, [query, layout])
 
-  const matchIds = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q || !layout) return null
-    const s = new Set<string>()
-    for (const n of layout.nodes) {
-      if (n.node.name.toLowerCase().includes(q) || (n.node.aliases ?? []).some((a) => a.toLowerCase().includes(q))) s.add(n.id)
-    }
-    return s
-  }, [query, layout])
+  const searching = query.trim().length > 0
+  const matchIds = useMemo(() => searching ? new Set(matches.map((n) => n.id)) : null, [searching, matches])
 
   function flash(ids: string[]): void {
     if (!ids.length) return
@@ -202,13 +194,13 @@ export default function SkillTree() {
       <header className="page-head">
         <div>
           <h2 className="serif">技能树</h2>
-          <p className="page-sub">每天做过的事，都会在这里长成一片叶子。看得见的累积，就是你的年轮。</p>
+          <p className="page-sub">从日报回顾练过的技能，沿枝条查看它们属于哪个领域。</p>
         </div>
         {tree && !empty && (
           <div className="st-head-actions">
-            <button className="btn" onClick={() => void reorganize()} disabled={!!busy}>
+            <button className="btn st-reorganize" onClick={() => void reorganize()} disabled={!!busy}>
               {busy === 'reorg' ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
-              {busy === 'reorg' ? 'AI 正在修剪…' : '让 AI 修剪'}
+              {busy === 'reorg' ? 'AI 正在梳理…' : 'AI 梳理'}
             </button>
             <button className="btn btn-ghost" onClick={() => void regrow()} disabled={!!busy}>
               {busy === 'regrow' ? <LoaderCircle className="spin" size={13} /> : <RotateCcw size={13} />}
@@ -273,51 +265,53 @@ export default function SkillTree() {
               onHover={setHoveredId}
               onSelect={setSelectedId}
               onClear={() => setSelectedId(null)}
-              showLinks={showLinks}
+              toolbar={
+                <div className="st-search">
+                  <div className="st-search-box">
+                    <Search size={16} aria-hidden="true" />
+                    <input
+                      aria-label="搜索技能"
+                    placeholder="搜索技能"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing) return
+                        if (e.key === 'Escape') setQuery('')
+                        if (e.key === 'Enter' && matches[0]) pick(matches[0].id)
+                      }}
+                    />
+                    {query && (
+                      <button className="st-search-clear" onClick={() => setQuery('')} aria-label="清除搜索">
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                  {searching && (
+                    <div className="st-search-pop">
+                      {matches.length === 0 ? (
+                        <p className="st-search-empty">没有找到「{query.trim()}」</p>
+                      ) : (
+                        matches.slice(0, 8).map((m) => (
+                          <button key={m.id} className="st-search-item" onClick={() => pick(m.id)}>
+                            <span className="st-search-item-name">{m.node.name}</span>
+                            <span className="st-search-item-path">
+                              {m.domainId !== m.id && `${layout.byId.get(m.domainId)!.node.name} · `}{m.node.xp} 次
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              }
               matchIds={matchIds}
               sproutIds={sproutIds}
               flashIds={flashIds}
               centerReq={centerReq}
             />
 
-            <div className="st-search">
-              <div className="st-search-box">
-                <Search size={14} />
-                <input
-                  aria-label="搜索技能"
-                  placeholder="找一片叶子…"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setQuery('')
-                  }}
-                />
-                {query && (
-                  <button className="st-search-clear" onClick={() => setQuery('')} aria-label="清除搜索">
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-              {query.trim() && (
-                <div className="st-search-pop">
-                  {matches.length === 0 ? (
-                    <p className="st-search-empty">没有找到「{query.trim()}」</p>
-                  ) : (
-                    matches.map((m) => (
-                      <button key={m.id} className="st-search-item" onClick={() => pick(m.id)}>
-                        <span className="st-search-item-name">{m.node.name}</span>
-                        <span className="st-search-item-path">
-                          {layout.byId.get(m.domainId)?.node.name} · {m.node.xp} 次
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-
             <div className="st-foot">
-              <div className="st-legend" aria-hidden="true">
+              <div className="st-legend" aria-label="成长等级">
                 <span className="st-legend-item">
                   <MiniSprout />
                   种子
@@ -334,22 +328,8 @@ export default function SkillTree() {
                 <span className="st-legend-item">
                   <MiniLeaf scale={1.22} fruit />参天
                 </span>
-                <span className="st-legend-sep" />
-                <span className="st-legend-item">
-                  <i className="st-line-series" />
-                  串
-                </span>
-                <span className="st-legend-item">
-                  <i className="st-line-parallel" />
-                  并
-                </span>
               </div>
-              <button className={`st-toggle ${showLinks ? 'on' : ''}`} aria-pressed={showLinks} onClick={() => setShowLinks((v) => !v)}>
-                <span className="st-toggle-track">
-                  <i />
-                </span>
-                关系线
-              </button>
+              <span className="st-gesture-hint">拖动平移 · 滚轮缩放</span>
             </div>
           </section>
 
@@ -358,6 +338,7 @@ export default function SkillTree() {
             layout={layout}
             selectedId={selectedId}
             onSelect={setSelectedId}
+            onClear={() => setSelectedId(null)}
             onFlash={flash}
             onMove={handleMove}
             onArchive={handleArchive}

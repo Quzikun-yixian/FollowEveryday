@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { version as appVersion } from '../../../../package.json'
 import { Bell, CheckCheck, Database, Eye, EyeOff, Loader2, PenLine, PlugZap, Radar, RefreshCw, Save } from 'lucide-react'
 import type { AgentId, AgentScan, AISettings } from '../../../shared/types'
 import { AGENT_LABELS } from '../../../shared/types'
@@ -371,7 +372,7 @@ export default function Settings() {
           </div>
         </div>
         <p className="hint">
-          想换一种写法直接改这里。「系统提示」管 AI 是谁、什么不能写（建议别动铁律部分）；各模板管这类日报怎么写。
+          想换一种写法直接改这里。「系统提示」管选材和证据的分寸（建议别动这部分）；各模板管这类日报怎么写。
           支持 {'{{date}}'}（日期）、{'{{dayOfYear}}'}（当年第几天，报纸期数用）两个占位符。
         </p>
         <div className="form-grid">
@@ -419,7 +420,7 @@ export default function Settings() {
         )}
       </section>
 
-      <footer className="about">每日迹 FollowEveryday v1.1.1</footer>
+      <footer className="about">每日迹 FollowEveryday v{appVersion}</footer>
     </div>
   )
 }

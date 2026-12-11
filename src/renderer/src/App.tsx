@@ -73,7 +73,7 @@ export default function App() {
     () =>
       api.onSkillsGrown((e) => {
         if (e.error) toast(`技能树这次没长出来：${e.error}`, 'err')
-        else if (e.sprouted + e.grown + e.linked > 0) toast(`技能树：${e.summary}`)
+        else if (e.sprouted + e.grown > 0) toast(`技能树：${e.summary}`)
       }),
     [toast]
   )
