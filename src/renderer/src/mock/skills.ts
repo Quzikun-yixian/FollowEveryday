@@ -66,7 +66,7 @@ const NOTES: Record<string, string> = {
   prompt: '把"不许编"写成 AI 能执行的尺子',
   antihall: '有收尾才说做完，只是聊过就说讨论了',
   conv: '各家 AI 工具留在本机的对话记录',
-  file: '文件夹里新增、修改与提交'
+  file: '文件夹里新增、修改的文件'
 }
 
 /** 日报标签 → 技能 */

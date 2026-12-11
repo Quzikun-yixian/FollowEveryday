@@ -72,12 +72,6 @@ function filesToMarkdown(p: DayScan['projects'][number]): string {
     return lines.join('\n')
   }
   lines.push(`- 变化：${changeBits.length ? changeBits.join(' / ') : '当日无文件变化'}`)
-  if (p.commits.length) {
-    lines.push(`- 提交记录（${p.commits.length} 个）：`)
-    for (const c of p.commits.slice(0, 30)) {
-      lines.push(`  - ${fmtDateTime(c.time)} ${clip(c.message, 150)}`)
-    }
-  }
   if (p.files.length) {
     lines.push(`- 变化文件（${p.files.length} 个，按时间倒序）：`)
     for (const f of p.files.slice(0, 50)) {
@@ -110,7 +104,7 @@ export function buildDayContext(scan: DayScan): string {
   }
   parts.push(...kept)
   parts.push('\n# 文件线索（仅有新增或修改记录时，无法判断写了多少、是否完成）')
-  const activeProjects = scan.projects.filter((p) => p.created + p.modified + p.deleted + p.commits.length > 0 || p.uncommitted > 0)
+  const activeProjects = scan.projects.filter((p) => p.created + p.modified + p.deleted > 0 || p.uncommitted > 0)
   if (activeProjects.length) parts.push(...activeProjects.map(filesToMarkdown))
   else parts.push('（没有文件变更线索）')
   return parts.join('\n\n')

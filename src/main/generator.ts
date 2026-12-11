@@ -78,7 +78,7 @@ export async function generateDaily(opts: GenerateOptions): Promise<Report> {
   const projects = await state.listProjects()
 
   const scan = await collectDay(opts.date, settings, projects)
-  if (scan.totals.conversations === 0 && scan.totals.files === 0 && scan.totals.commits === 0) {
+  if (scan.totals.conversations === 0 && scan.totals.files === 0) {
     throw new Error(`没有采集到 ${opts.date} 的任何工作痕迹。请确认：\n1) 已关联当天工作过的文件夹\n2) AI 数据源已启用且路径正确（设置 → 一键检测）\n3) 日期选择无误`)
   }
 
@@ -146,7 +146,7 @@ export async function generateWeekly(opts: WeeklyOptions): Promise<Report> {
     }),
     { conversations: 0, turns: 0, memories: 0, files: 0, commits: 0, agentsActive: 0 }
   )
-  if (total.conversations === 0 && total.files === 0 && total.commits === 0) {
+  if (total.conversations === 0 && total.files === 0) {
     throw new Error(`最近 ${days} 天没有采集到任何工作痕迹，请检查数据源配置`)
   }
 

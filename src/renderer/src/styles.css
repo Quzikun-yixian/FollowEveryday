@@ -35,12 +35,24 @@ button:disabled { cursor: not-allowed; }
 .serif { font-family: var(--font-serif); }
 .app { height: 100%; display: grid; grid-template-columns: 208px minmax(0, 1fr); overflow: hidden; }
 .sidebar { display: flex; flex-direction: column; background: #f0f0e9; border-right: 1px solid var(--line); padding: 25px 16px 15px; overflow-y: auto; }
-.brand { background: transparent; border: 0; display: flex; align-items: center; text-align: left; gap: 11px; align-self: flex-start; padding: 0 8px; }
-.brand img { flex: none; }
-.brand-text { display: grid; gap: 2px; }
-.brand-text strong { font-family: var(--font-serif); font-size: 23px; letter-spacing: .09em; line-height: 1.1; }
-.brand-text small { color: var(--ink-2); font-size: 10px; letter-spacing: .08em; }
-.nav { margin-top: 38px; flex: 1; }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  text-align: left;
+  transition: background-color .16s ease;
+}
+.brand:hover { background: #e5eae2; }
+.brand img { display: block; flex: none; border-radius: 25%; box-shadow: 0 2px 5px #24463426; }
+.brand-text { display: grid; gap: 3px; }
+.brand-text strong { color: #264538; font: 700 23px/1.1 var(--font-serif); letter-spacing: .045em; }
+.brand-text small { color: #52635a; font-size: 10px; line-height: 1.2; letter-spacing: .045em; }
+.nav { margin-top: 31px; flex: 1; }
 .nav-group { display: grid; gap: 4px; margin-bottom: 24px; }
 .nav-caption { font-size: 11px; font-weight: 600; letter-spacing: .12em; color: var(--ink-3); margin: 0 12px 6px; }
 .nav-item { position: relative; display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 13px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--ink-2); font-size: 14px; text-align: left; }
@@ -1172,7 +1184,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, .search-bar:f
 @media (max-width: 920px) {
   .app { grid-template-columns: 64px minmax(0,1fr); }
   .sidebar { padding: 20px 8px 12px; }
-  .brand { padding: 0 4px; }
+  .brand { justify-content: center; padding: 3px 0; }
+  .brand img { width: 40px; height: 40px; max-width: 100%; object-fit: contain; }
   .brand-text, .nav-item span, .nav-caption, .streak-card, .nav-item.active::after { display: none; }
   .nav-item { justify-content: center; padding-inline: 0; }
   .knowledge-layout { grid-template-columns: minmax(0,1fr); }

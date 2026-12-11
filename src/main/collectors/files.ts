@@ -1,7 +1,7 @@
 // 关联文件夹的变化采集：mtime 扫描 + git 历史
 import { promises as fs } from 'fs'
 import * as path from 'path'
-import type { CommitInfo, ExtCount, FileInfo, Project, ProjectFileStats, TimeRange } from '../../shared/types'
+import type { ExtCount, FileInfo, Project, ProjectFileStats, TimeRange } from '../../shared/types'
 import { fmtDateTime, isCodeFile, relPath, run, walkDir } from '../util'
 
 export async function detectGit(dir: string): Promise<boolean> {
@@ -15,22 +15,6 @@ export async function detectGit(dir: string): Promise<boolean> {
 
 interface NumStat {
   files: number
-}
-
-/** 解析 git log --numstat 输出 */
-function parseGitLog(text: string): CommitInfo[] {
-  const commits: CommitInfo[] = []
-  let current: CommitInfo | null = null
-  for (const line of text.split('\n')) {
-    if (line.startsWith('@@COMMIT@@')) {
-      const [, hash, timeStr, message] = line.split('\u001f')
-      current = { hash: hash.slice(0, 8), time: Date.parse(timeStr), message, files: 0 }
-      commits.push(current)
-    } else if (current && /^\d+\t\d+\t/.test(line)) {
-      current.files++
-    }
-  }
-  return commits.filter((c) => Number.isFinite(c.time))
 }
 
 export async function collectProjectFiles(
@@ -52,28 +36,8 @@ export async function collectProjectFiles(
     byExt: []
   }
 
-  // ---- git 提交历史 ----
+  // ---- git 工作区状态（产品不跟进代码提交，所以不读提交历史，commits 恒为空）----
   if (project.isGit) {
-    try {
-      const since = new Date(range.start).toISOString()
-      const until = new Date(range.end).toISOString()
-      const log = await run(
-        'git',
-        [
-          '-C', project.path, 'log',
-          `--since=${since}`, `--until=${until}`,
-          '--date=iso-strict',
-          '--pretty=format:@@COMMIT@@%H%x1f%ad%x1f%s',
-          '--numstat',
-          '-200'
-        ],
-        project.path,
-        20000
-      )
-      stats.commits = parseGitLog(log)
-    } catch {
-      /* 非 git 或无提交 */
-    }
     try {
       const status = await run('git', ['-C', project.path, 'status', '--porcelain=v1'], project.path, 15000)
       const lines = status.split('\n').filter(Boolean)
@@ -126,8 +90,4 @@ export async function collectProjectFiles(
 export async function projectActivity(project: Project, range: TimeRange): Promise<ProjectFileStats> {
   const s = await collectProjectFiles(project, range, true)
   return s
-}
-
-export function commitLabel(c: CommitInfo): string {
-  return `[${fmtDateTime(c.time)}] ${c.message}（${c.files} 个文件）`
 }

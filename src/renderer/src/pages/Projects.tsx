@@ -47,7 +47,7 @@ export default function Projects() {
         <div>
           <h2 className="serif">工作文件夹</h2>
           <p className="page-sub">
-            关联项目目录，将文件新增、修改和 Git 提交纳入每日记录。
+            关联项目目录，把文件新增和修改纳入每日记录。
           </p>
         </div>
         {projects.length > 0 && <button className="btn btn-primary" onClick={add}>
@@ -83,25 +83,7 @@ export default function Projects() {
                       <strong>{a.modified}</strong>
                       <span>昨日修改</span>
                     </div>
-                    <div>
-                      <strong>{a.commits.length}</strong>
-                      <span>昨日提交</span>
-                    </div>
-                    <div>
-                      <strong>{a.uncommitted}</strong>
-                      <span>未提交</span>
-                    </div>
                   </div>
-                  {a.commits.length > 0 && (
-                    <ul className="commit-list">
-                      {a.commits.slice(0, 3).map((c) => (
-                        <li key={c.hash}>
-                          <span className="commit-time">{fmtDateTime(c.time).slice(5)}</span>
-                          <span className="commit-msg">{c.message}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </>
               ) : (
                 <div className="project-stats loading-inline">统计昨日活动中…</div>

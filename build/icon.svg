@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="pine" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#386553"/>
+      <stop offset="1" stop-color="#1d3b31"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#pine)"/>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="#f8f4e8" stroke-opacity=".14"/>
+  <path d="M33 17H23a6 6 0 0 0-6 6v18a6 6 0 0 0 6 6h18a6 6 0 0 0 6-6v-8M17 34h8.5c4 0 7.1-1.4 9.9-4.2l2.2-2.2"
+    fill="none" stroke="#fcf6e7" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="46.5" cy="17.5" r="5.5" fill="#efad73"/>
+</svg>

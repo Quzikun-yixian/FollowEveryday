@@ -199,24 +199,24 @@ const DEMO_DAYS: DemoDay[] = [
   {
     offset: 22,
     template: 'newspaper',
-    summary: '接入文件夹与 git 提交采集，对话和文件两路数据合流，热力图上线。',
+    summary: '接入文件夹采集，对话和文件两路数据合流，热力图上线。',
     content: `【每日迹日报】{{date}} · 第 {{dayOfYear}} 期
 
 # 工作记录里有了文件变化
 
-关联项目文件夹后，当天改过的文档和代码提交可以和对话一起回看。时间线也能看到过去半年哪些日子有工作痕迹。`,
+关联项目文件夹后，当天改过的文档可以和对话一起回看。时间线也能看到过去半年哪些日子有工作痕迹。`,
     knowledge: {
       tags: ['文件采集', 'Git', '热力图', '日报'],
       projects: ['FollowEveryday'],
-      accomplishments: ['文件变化与 git 提交采集接入，关联文件夹即可纳入日报', '时间线热力图上线，按文件修改时间分桶', '设计当日数据总览，作为 AI 写作的事实库存'],
+      accomplishments: ['文件变化采集接入，关联文件夹即可纳入日报', '时间线热力图上线，按文件修改时间分桶', '设计当日数据总览，作为 AI 写作的事实库存'],
       problems: [],
       mood: '高效',
       energy: 'high',
-      goals: [{ goalId: 'g-contest', progress: '采集层合流：对话 + 文件 + 提交' }]
+      goals: [{ goalId: 'g-contest', progress: '采集层合流：对话 + 文件' }]
     },
     sessions: [
       { agent: 'custom', title: '遍历目录统计当天的文件变化', turns: 6 },
-      { agent: 'custom', title: '读取 git log 采集当日提交', turns: 4 },
+      { agent: 'custom', title: '扫描文件夹里当天改过的文档', turns: 4 },
       { agent: 'custom', title: '时间线热力图组件', turns: 5 },
       { agent: 'codex', title: 'Node 里安全执行 git 命令', turns: 2 }
     ],

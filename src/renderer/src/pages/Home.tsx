@@ -9,7 +9,6 @@ import {
   Feather,
   Files,
   FolderOpen,
-  GitCommitHorizontal,
   ListChecks,
   Loader2,
   MessageSquare,
@@ -34,9 +33,7 @@ const TEMPLATES: { id: TemplateId; title: string; desc: string; icon: typeof Boo
 
 const METRICS: { key: keyof DayTotals; title: string; icon: typeof Files }[] = [
   { key: 'conversations', title: 'AI 对话', icon: MessageSquare },
-  { key: 'files', title: '文件变化', icon: Files },
-  { key: 'commits', title: '代码提交', icon: GitCommitHorizontal },
-  { key: 'memories', title: '工作摘要', icon: BookOpen }
+  { key: 'files', title: '文件变化', icon: Files }
 ]
 
 interface GenState {
@@ -123,7 +120,7 @@ export default function Home() {
     }
   }, [refresh, toast])
 
-  const hasData = !!scan && scan.totals.conversations + scan.totals.files + scan.totals.commits > 0
+  const hasData = !!scan && scan.totals.conversations + scan.totals.files > 0
   const running = gen.status === 'collecting' || gen.status === 'streaming'
 
   async function generate(): Promise<void> {
@@ -298,7 +295,7 @@ export default function Home() {
         </> : <div className="source-grid">
           <button className="source-card" onClick={() => go('projects')}>
             <span className="source-icon"><FolderOpen size={20} /></span>
-            <span><strong>工作文件夹</strong><small>{appState?.projects.length ? `已关联 ${appState.projects.length} 个文件夹` : '关联项目，收集文件与提交'}</small></span><ArrowRight size={15} />
+            <span><strong>工作文件夹</strong><small>{appState?.projects.length ? `已关联 ${appState.projects.length} 个文件夹` : '关联项目，收集文件变化'}</small></span><ArrowRight size={15} />
           </button>
           <button className="source-card" onClick={() => go('settings')}>
             <span className="source-icon"><MessageSquare size={20} /></span>

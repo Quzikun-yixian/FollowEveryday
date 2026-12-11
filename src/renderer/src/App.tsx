@@ -9,7 +9,7 @@ import Knowledge from './pages/Knowledge'
 import SkillTree from './pages/SkillTree'
 import Goals from './pages/Goals'
 import Settings from './pages/Settings'
-import brandMark from '../../../build/icon.png'
+import brandMark from '../../../build/icon.svg'
 import { addDays, cnDate, fmtDate } from './util'
 
 export type PageId = 'home' | 'timeline' | 'projects' | 'knowledge' | 'skills' | 'goals' | 'settings'
@@ -102,8 +102,8 @@ export default function App() {
     <AppContext.Provider value={ctxValue}>
       <div className="app">
         <aside className="sidebar">
-          <button className="brand" onClick={() => setPage('home')} aria-label="每日迹首页">
-            <img src={brandMark} width="40" height="40" alt="" />
+          <button className="brand" onClick={() => setPage('home')} aria-label="每日迹首页" title="每日迹 · FollowEveryday">
+            <img src={brandMark} width="42" height="42" alt="" />
             <span className="brand-text"><strong>每日迹</strong><small>FollowEveryday</small></span>
           </button>
           <nav className="nav" aria-label="主导航">

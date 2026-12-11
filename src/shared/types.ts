@@ -293,8 +293,8 @@ export const SKILL_LEVELS: { level: SkillLevel; name: string; min: number }[] = 
   { level: 5, name: '参天', min: 12 }
 ]
 
-/** 树的最大层数：1 领域 → 2 方向 → 3 技能 → 4 细分 */
-export const SKILL_MAX_DEPTH = 4
+/** 树的最大层数：1 领域 → 2 方向 → 3 技能 → 4、5 更细的技能（叶子也能再分叉） */
+export const SKILL_MAX_DEPTH = 5
 
 export function skillLevel(xp: number): SkillLevel {
   let level: SkillLevel = 1
