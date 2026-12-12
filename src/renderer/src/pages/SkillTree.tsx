@@ -1,375 +1,244 @@
-// 技能树：把每天做过的事长成一棵树
+// 技能树：把每天做过的事长成一棵树（桌面端与网页演示共用同一套 3D + 2D 实现）
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { LoaderCircle, RotateCcw, Search, Sparkles, Sprout, X } from 'lucide-react'
-import type { SkillTree as SkillTreeData } from '../../../shared/types'
-import { api } from '../api'
+import { BookOpen, History, LoaderCircle, Plus, Box, MousePointer2, Network, Rotate3d, Search, X } from 'lucide-react'
+import type { WebTree } from '../../../shared/skills/hierarchy'
+import { api, isDemo } from '../api'
+import { derive } from '../mock/skills.web'
+import { history, type Scenario } from '../mock/practiceHistory'
 import { useApp } from '../App'
 import TreeCanvas from './skillTree/TreeCanvas'
-import DetailPanel from './skillTree/DetailPanel'
-import { buildLayout, leafPath } from './skillTree/layout'
+import { indexTree, project, viewOf, type Item } from './skillTree/web/projection'
+import { branchOf } from './skillTree/web/branches'
+import Tree3D from './skillTree/web/Tree3D'
+import SkillPanel, { AddPractice, Rules } from './skillTree/web/SkillPanel'
 import '../skill-tree.css'
+import './skillTree/web/grove.css'
 
-type Busy = null | 'reorg' | 'regrow' | 'move' | 'archive' | 'rename'
+const noChanges = new Set<string>()
+let prefer3D = true
 
 function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
 export default function SkillTree() {
-  const { toast, go } = useApp()
-  const [tree, setTree] = useState<SkillTreeData | null>(null)
-  const [loaded, setLoaded] = useState(false)
-  const [busy, setBusy] = useState<Busy>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const { toast } = useApp()
+  const [saved, setTree] = useState<WebTree>()
+  const [scenario, setScenario] = useState<Scenario | null>(null)
+  const [day, setDay] = useState(200)
+  const [adding, setAdding] = useState(false)
+  const [potId, setPotId] = useState<string | null>(null)
+  const preview = useMemo(() => scenario && history(scenario, day), [scenario, day])
+  // 「成长推演」是独立的模拟预览，只在本地按规则推演，不读写真实数据
+  const tree = useMemo(() => preview ? derive(preview, true) : saved, [preview, saved])
+  const [failed, setFailed] = useState(false)
+  const [three, setThree] = useState(prefer3D)
+  const [unavailable, setUnavailable] = useState(false)
+  const [rules, setRules] = useState(false)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [hover, setHover] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [sproutIds, setSproutIds] = useState<Set<string>>(new Set())
-  const [flashIds, setFlashIds] = useState<Set<string>>(new Set())
-  const [centerReq, setCenterReq] = useState<{ id: string; token: number } | null>(null)
-  /** 还有多少篇日报在排队等着种 */
+  const [center, setCenter] = useState<{ id: string; token: number } | null>(null)
+  /** 桌面端：还有多少篇旧日报在后台补种；以及上一次培育失败的原因 */
   const [pending, setPending] = useState(0)
   const [lastError, setLastError] = useState<string | null>(null)
-  const prevRef = useRef<SkillTreeData | null>(null)
-  const tokenRef = useRef(0)
-  const flashTimer = useRef<number | undefined>(undefined)
-
-  // 新出现的节点标记为"发芽"；老节点保持原位，位置用 transform 过渡
-  const applyTree = useCallback((t: SkillTreeData) => {
-    const prev = prevRef.current
-    if (prev) {
-      const before = new Set(prev.nodes.filter((n) => !n.archived).map((n) => n.id))
-      setSproutIds(new Set(t.nodes.filter((n) => !n.archived && !before.has(n.id)).map((n) => n.id)))
-    }
-    prevRef.current = t
-    setTree(t)
+  const token = useRef(0)
+  const search = useRef<HTMLInputElement>(null)
+  const stage = useRef<HTMLElement>(null)
+  const fallback = useCallback(() => {
+    setThree(false)
+    setUnavailable(true)
   }, [])
 
   const load = useCallback(async () => {
+    setFailed(false)
     try {
       const t = await api.getSkillTree()
       setPending(t.pendingReports ?? 0)
       if (t.pendingReports) setLastError(null)
-      applyTree(t)
-    } catch (e) {
-      toast(`读取技能树失败：${fail(e)}`, 'err')
-    } finally {
-      setLoaded(true)
+      setTree(t)
+    } catch (error) {
+      setFailed(true)
+      toast('读取技能树失败：' + fail(error), 'err')
     }
-  }, [applyTree, toast])
-
+  }, [toast])
   useEffect(() => {
     void load()
+    return api.onSkillsGrown((e) => {
+      if (e.error) setLastError(e.error)
+      if (typeof e.pending === 'number') setPending(e.pending)
+      void load()
+    })
   }, [load])
-
-  // 日报落地或补种出一批后刷新：App 层负责提示，这里更新排队数、错误和树本身
-  useEffect(
-    () =>
-      api.onSkillsGrown((e) => {
-        if (e.error) setLastError(e.error)
-        if (typeof e.pending === 'number') setPending(e.pending)
-        api.getSkillTree()
-          .then((t) => {
-            setPending(t.pendingReports ?? 0)
-            applyTree(t)
-          })
-          .catch((err) => toast(`刷新技能树失败：${fail(err)}`, 'err'))
-      }),
-    [applyTree, toast]
-  )
 
   // 还有日报在排队时定时来看一眼：慢模型一批要一两分钟，事件万一丢了也能自己恢复
   useEffect(() => {
-    if (pending <= 0) return
+    if (preview || pending <= 0) return
     const id = window.setInterval(() => void load(), 15000)
     return () => window.clearInterval(id)
-  }, [pending, load])
+  }, [preview, pending, load])
 
-  useEffect(() => () => window.clearTimeout(flashTimer.current), [])
-
-  const layout = useMemo(() => (tree ? buildLayout(tree) : null), [tree])
-  const visibleCount = tree ? tree.nodes.filter((n) => !n.archived).length : 0
-
+  const index = useMemo(() => tree && indexTree(tree, potId), [tree, potId])
+  // 正在看的盆栽被移回主树（或已不在盆栽列表）时，自动回到主树。
+  const potActive = !!potId && !!index?.pottedSet.has(potId)
   useEffect(() => {
-    if (selectedId && layout && !layout.byId.has(selectedId)) setSelectedId(null)
-  }, [layout, selectedId])
+    if (index && potId && !index.pottedSet.has(potId)) setPotId(null)
+  }, [index, potId])
+  const item = selected ? index?.byId.get(selected) : undefined
+  const active = item?.id ?? null
+  const view = useMemo(() => index && viewOf(index, active), [index, active])
+  const layout = useMemo(() => tree && index && view && project(tree, index, view), [tree, index, view])
+  const q = query.trim().toLowerCase()
+  const hits = useMemo(() => !q || !index ? [] : [...index.byId.values()].filter(({ node }) => node.depth &&
+    [node.name, ...(node.aliases ?? [])].some((s) => s.toLowerCase().includes(q)))
+  , [q, index])
+  const matches = useMemo(() => q ? new Set(hits.map((n) => n.id)) : null, [q, hits])
+  const isLeaf = item?.node.depth === 3 || (item && !item.visible)
 
+  // 窄屏时详情在画布下方。进入具体练习后把验收标准滚入视野，返回时回到树上。
   useEffect(() => {
-    if (!layout) return
-    if (hoveredId && !layout.byId.has(hoveredId)) setHoveredId(null)
-  }, [layout, hoveredId])
+    if (!stage.current || !matchMedia('(max-width: 1100px)').matches) return
+    const target = isLeaf ? stage.current.parentElement?.nextElementSibling : stage.current
+    if (isLeaf || stage.current.getBoundingClientRect().top < 0) target?.scrollIntoView({ block: 'start' })
+  }, [active, isLeaf])
 
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q || !layout) return []
-    return layout.nodes.filter(
-      (n) => n.node.name.toLowerCase().includes(q) || n.node.aliases?.some((a) => a.toLowerCase().includes(q))
-    )
-  }, [query, layout])
-
-  const searching = query.trim().length > 0
-  const matchIds = useMemo(() => searching ? new Set(matches.map((n) => n.id)) : null, [searching, matches])
-
-  function flash(ids: string[]): void {
-    if (!ids.length) return
-    setFlashIds(new Set(ids))
-    window.clearTimeout(flashTimer.current)
-    flashTimer.current = window.setTimeout(() => setFlashIds(new Set()), 2000)
-  }
-
-  function pick(id: string): void {
-    setSelectedId(id)
-    tokenRef.current += 1
-    setCenterReq({ id, token: tokenRef.current })
+  function pick(id: string | null, locate = false) {
+    setSelected(id)
     setQuery('')
+    setHover(null)
+    setCenter(locate && id ? { id, token: ++token.current } : null)
   }
 
-  async function reorganize(): Promise<void> {
-    if (!window.confirm('让 AI 重新梳理这棵树？它会调整枝条的归属，不会丢掉任何技能。')) return
-    setBusy('reorg')
-    try {
-      applyTree(await api.reorganizeSkillTree())
-      toast('AI 已重新梳理这棵树')
-    } catch (e) {
-      toast(`修剪失败：${fail(e)}`, 'err')
-    } finally {
-      setBusy(null)
-    }
+  // 搜索命中可能在盆栽里：先切到对应的视图再选中。
+  function pickHit(hit: Item) {
+    setPotId(hit.node.depth > 0 && index?.pottedSet.has(hit.node.domainId) ? hit.node.domainId : null)
+    pick(hit.id, true)
   }
 
-  async function regrow(): Promise<void> {
-    if (!window.confirm('重新培育会清空现在的树，从第一篇日报重新长一遍，手动调整也会丢失。继续吗？')) return
-    setBusy('regrow')
-    try {
-      setSelectedId(null)
-      applyTree(await api.regrowSkillTree())
-      toast('已从第一篇日报重新长了一遍')
-    } catch (e) {
-      toast(`重新培育失败：${fail(e)}`, 'err')
-    } finally {
-      setBusy(null)
-    }
+  function simulate(mode: Scenario | null, n: number) {
+    setScenario(mode)
+    setDay(n)
+    pick(null)
   }
 
-  async function handleMove(id: string, parentId: string | null): Promise<void> {
-    setBusy('move')
-    try {
-      applyTree(await api.moveSkill(id, parentId))
-      toast('已挪到新的枝上')
-    } catch (e) {
-      toast(`挪动失败：${fail(e)}`, 'err')
-    } finally {
-      setBusy(null)
-    }
+  function switchMode(next: boolean) {
+    prefer3D = next
+    setThree(next)
+    setHover(null)
+    setCenter(null)
   }
 
-  async function handleArchive(id: string): Promise<void> {
-    setBusy('archive')
-    try {
-      applyTree(await api.updateSkill(id, { archived: true }))
-      setSelectedId((cur) => (cur === id ? null : cur))
-      toast('已修剪，可用「重新培育」恢复')
-    } catch (e) {
-      toast(`修剪失败：${fail(e)}`, 'err')
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  async function handleRename(id: string, name: string): Promise<void> {
-    setBusy('rename')
-    try {
-      applyTree(await api.updateSkill(id, { name }))
-      toast('已改名')
-    } catch (e) {
-      toast(`改名失败：${fail(e)}`, 'err')
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const empty = !!tree && visibleCount === 0
-
-  return (
-    <div className="st-page">
-      <header className="page-head">
-        <div>
-          <h2 className="serif">技能树</h2>
-          <p className="page-sub">从日报回顾练过的技能，沿枝条查看它们属于哪个领域。</p>
-        </div>
-        {tree && !empty && (
-          <div className="st-head-actions">
-            <button className="btn st-reorganize" onClick={() => void reorganize()} disabled={!!busy}>
-              {busy === 'reorg' ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
-              {busy === 'reorg' ? 'AI 正在梳理…' : 'AI 梳理'}
-            </button>
-            <button className="btn btn-ghost" onClick={() => void regrow()} disabled={!!busy}>
-              {busy === 'regrow' ? <LoaderCircle className="spin" size={13} /> : <RotateCcw size={13} />}
-              {busy === 'regrow' ? '正在重新培育…' : '重新培育'}
-            </button>
-          </div>
-        )}
-      </header>
-
-      {pending > 0 && !empty && (
-        <div className="st-pending" role="status">
-          <LoaderCircle className="spin" size={14} /> 还有 {pending} 篇旧日报在补种，树会接着长
-        </div>
-      )}
-
-      {!tree ? (
-        loaded ? (
-          <div className="empty-state">
-            <Sprout size={28} />
-            <h3>这棵树暂时读不出来</h3>
-            <p>可能是数据还没准备好，稍后再试一次。</p>
-            <button className="btn" onClick={() => void load()}>
-              重试
-            </button>
-          </div>
-        ) : (
-          <div className="loading">正在描绘这棵树…</div>
-        )
-      ) : empty && pending > 0 ? (
-        <div className="empty-state" role="status" aria-live="polite">
-          <LoaderCircle className="spin" size={28} />
-          <h3>正在种第一棵树</h3>
-          <p>还有 {pending} 篇日报等着长到树上。慢一些的模型一批要一两分钟，可以先去忙别的，长出来会提示你。</p>
-        </div>
-      ) : empty && lastError ? (
-        <div className="empty-state">
-          <Sprout size={28} />
-          <h3>这次没能长出来</h3>
-          <p>
-            原因：{lastError}。点一下重试，或者稍后再进这一页，会自动接着种。
-          </p>
-          <button className="btn btn-primary" onClick={() => void load()}>
-            重试
-          </button>
-        </div>
-      ) : empty ? (
-        <div className="empty-state">
-          <Sprout size={28} />
-          <h3>技能树还是一片空白</h3>
-          <p>生成第一篇日报后，这里会长出第一颗种子。</p>
-          <button className="btn btn-primary" onClick={() => go('home')}>
-            去生成日报
-          </button>
-        </div>
-      ) : layout ? (
-        <div className="st-layout">
-          <section className="st-stage" aria-label="技能树画布">
-            <TreeCanvas
-              layout={layout}
-              selectedId={selectedId}
-              hoveredId={hoveredId}
-              onHover={setHoveredId}
-              onSelect={setSelectedId}
-              onClear={() => setSelectedId(null)}
-              toolbar={
-                <div className="st-search">
-                  <div className="st-search-box">
-                    <Search size={16} aria-hidden="true" />
-                    <input
-                      aria-label="搜索技能"
-                    placeholder="搜索技能"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing) return
-                        if (e.key === 'Escape') setQuery('')
-                        if (e.key === 'Enter' && matches[0]) pick(matches[0].id)
-                      }}
-                    />
-                    {query && (
-                      <button className="st-search-clear" onClick={() => setQuery('')} aria-label="清除搜索">
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-                  {searching && (
-                    <div className="st-search-pop">
-                      {matches.length === 0 ? (
-                        <p className="st-search-empty">没有找到「{query.trim()}」</p>
-                      ) : (
-                        matches.slice(0, 8).map((m) => (
-                          <button key={m.id} className="st-search-item" onClick={() => pick(m.id)}>
-                            <span className="st-search-item-name">{m.node.name}</span>
-                            <span className="st-search-item-path">
-                              {m.domainId !== m.id && `${layout.byId.get(m.domainId)!.node.name} · `}{m.node.xp} 次
-                            </span>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              }
-              matchIds={matchIds}
-              sproutIds={sproutIds}
-              flashIds={flashIds}
-              centerReq={centerReq}
-            />
-
-            <div className="st-foot">
-              <div className="st-legend" aria-label="成长等级">
-                <span className="st-legend-item">
-                  <MiniSprout />
-                  种子
-                </span>
-                <span className="st-legend-item">
-                  <MiniLeaf scale={0.72} />嫩芽
-                </span>
-                <span className="st-legend-item">
-                  <MiniLeaf scale={0.8} />新枝
-                </span>
-                <span className="st-legend-item">
-                  <MiniLeaf scale={1} fruit />繁茂
-                </span>
-                <span className="st-legend-item">
-                  <MiniLeaf scale={1.22} fruit />参天
-                </span>
-              </div>
-              <span className="st-gesture-hint">拖动平移 · 滚轮缩放</span>
-            </div>
-          </section>
-
-          <DetailPanel
-            tree={tree}
-            layout={layout}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            onClear={() => setSelectedId(null)}
-            onFlash={flash}
-            onMove={handleMove}
-            onArchive={handleArchive}
-            onRename={handleRename}
-            busy={!!busy}
-          />
-        </div>
-      ) : null}
+  const toolbar = <div className="st-search" onBlur={(e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setQuery('')
+  }}>
+    <div className="st-search-box">
+      <Search size={15} />
+      <input ref={search} aria-label="搜索技能" placeholder="搜索技能或工具" value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Escape') setQuery('')
+          if (e.key === 'Enter' && hits[0]) pickHit(hits[0])
+        }} />
+      {query && <button className="st-search-clear" onClick={() => { setQuery(''); search.current?.focus() }} aria-label="清除搜索"><X size={13} /></button>}
     </div>
-  )
-}
+    {matches && <div className="st-search-pop">
+      {!hits.length && <p className="st-search-empty">没找到相关的练习记录</p>}
+      {hits.map((hit) => <button key={hit.id} className="st-search-item" onClick={() => pickHit(hit)}>
+        <span className="st-search-item-name">{hit.node.name}</span>
+        <span className="st-search-item-path">{hit.node.depth > 1 ? index!.byId.get(hit.parentId!)!.node.name : '领域'} · {hit.node.xp} 天{hit.visible ? '' : hit.node.state === 'pending' ? ' · 待成枝' : ' · 已隐去'}</span>
+      </button>)}
+    </div>}
+  </div>
 
-function MiniLeaf({ scale, fruit }: { scale: number; fruit?: boolean }) {
-  const L = 26 * scale
-  return (
-    <svg className="st-mini-leaf" width={13} height={22} viewBox="-10 -30 20 32" aria-hidden="true">
-      <path d={leafPath(L)} fill="#71905f" fillOpacity={0.92} stroke="#4d6f45" strokeWidth={0.8} />
-      <path d={`M 0 ${-L * 0.1} L 0 ${-L * 0.86}`} stroke="#3f5c39" strokeWidth={0.7} strokeOpacity={0.55} fill="none" />
-      {fruit && <circle cy={-3.6} r={2.1} fill="#af4628" />}
-      <circle r={1.6} fill="#3d6b5e" />
-    </svg>
-  )
-}
+  const empty = !!saved && !preview && saved.nodes.filter((n) => n.depth && n.state !== 'pending' && n.state !== 'withered').length === 0
 
-/** 图例里的「种子」：种壳 + 一小片嫩叶 */
-function MiniSprout() {
-  return (
-    <svg className="st-mini-leaf" width={12} height={22} viewBox="-8 -22 16 24" aria-hidden="true">
-      <path d={leafPath(15)} transform="translate(0 -2)" fill="#7fa566" stroke="#4d6f45" strokeWidth={0.8} />
-      <ellipse cy={-1} rx={3.4} ry={4.2} fill="#8a6a4a" stroke="#6b5138" strokeWidth={0.8} />
-      <circle r={1.5} fill="#3d6b5e" />
-    </svg>
-  )
+  return <div className="st-page ws-skills">
+    <header className="page-head">
+      <div>
+        <h2 className="serif">技能树</h2>
+        <p className="page-sub">沿树干从下往上看，越高的分枝出现得越晚。点选领域，逐层查看方向和技能。</p>
+      </div>
+      <div className="ws-tools">
+        {!preview && <button className="ws-rules" onClick={() => setAdding(true)}><Plus size={15} />补记练习</button>}
+        <button className="ws-rules" aria-pressed={!!preview} onClick={() => simulate(scenario ? null : 'switch', 200)}>
+          <History size={15} />{scenario ? '退出推演' : '成长推演'}
+        </button>
+        <button className="ws-rules" onClick={() => setRules(true)}><BookOpen size={15} />成长规则</button>
+        <div className="ws-switch" role="group" aria-label="技能树视图">
+          <button aria-pressed={three} disabled={unavailable} onClick={() => switchMode(true)}><Box size={16} />3D 树景</button>
+          <button aria-pressed={!three} onClick={() => switchMode(false)}><Network size={16} />2D 图谱</button>
+        </div>
+      </div>
+    </header>
+    {scenario && <div className="ws-simulation">
+      <select aria-label="推演情景" value={scenario} onChange={(e) => simulate(e.target.value as Scenario, e.target.value === 'switch' ? 200 : e.target.value === 'season' ? 33 : 365)}>
+        <option value="switch">转向嵌入式</option>
+        <option value="specialize">持续深耕</option>
+        <option value="season">枯萎与重生</option>
+      </select>
+      <span>模拟数据，不影响原树</span>
+      {(scenario === 'switch' ? [[20, '20 天 · 交互'], [200, '200 天 · 转向后'], [201, '201 天 · 重拾']] :
+        scenario === 'season' ? [[3, '3 天 · 成枝'], [33, '33 天 · 黄叶'], [93, '93 天 · 隐去'], [94, '94 天 · 重生']] :
+        [[12, '12 天'], [90, '90 天'], [365, '365 天']]).map(([n, label]) =>
+        <button key={n} aria-pressed={day === n} onClick={() => simulate(scenario, Number(n))}>{label}</button>)}
+    </div>}
+    {!preview && pending > 0 && <div className="st-pending" role="status">
+      <LoaderCircle className="spin" size={14} /> 还有 {pending} 篇旧日报在补种，树会接着长
+    </div>}
+    {!preview && lastError && <div className="st-pending" role="status">上次培育遇到问题：{lastError}</div>}
+    {unavailable && <div className="st-pending" role="status">当前环境无法显示 WebGL 画面，已切换到 2D 图谱。</div>}
+    {failed && !tree ? <div className="empty-state">
+      <h3>暂时读取不到练习记录</h3>
+      <button className="btn" onClick={() => void load()}>重试</button>
+    </div> : empty && pending > 0 ? <div className="empty-state" role="status" aria-live="polite">
+      <LoaderCircle className="spin" size={28} />
+      <h3>正在种第一棵树</h3>
+      <p>还有 {pending} 篇日报等着长到树上。慢一些的模型一批要一两分钟，可以先去忙别的，长出来会提示你。</p>
+    </div> : empty && lastError ? <div className="empty-state">
+      <h3>这次没能长出来</h3>
+      <p>原因：{lastError}。点一下重试，或者稍后再进这一页，会自动接着种。</p>
+      <button className="btn btn-primary" onClick={() => void load()}>重试</button>
+    </div> : !layout || !tree || !index || !view ? <div className="loading">正在整理练习记录…</div> :
+      <div className="st-layout">
+        <div className="st-stage-col">
+        {index.pottedRoots.length > 0 && <div className="ws-grove-bar" role="group" aria-label="盆栽架">
+          <button className="ws-grove-main" aria-pressed={!potActive} onClick={() => { setPotId(null); pick(null) }}>
+            主树<small>{index.mainRoots.length}</small>
+          </button>
+          <span className="ws-grove-label">盆栽</span>
+          {index.pottedRoots.map((r) => {
+            const { icon: Icon, color } = branchOf(r.id)
+            return <button key={r.id} className="ws-grove-chip" aria-pressed={potId === r.id}
+              onClick={() => { setPotId(r.id); pick(null) }}>
+              <i style={{ background: color }} /><Icon size={13} />{r.node.name}<small>{r.node.xp} 天</small>
+            </button>
+          })}
+        </div>}
+        <section ref={stage} className={'st-stage' + (three ? ' ws-landscape' : '')} aria-label="技能树画布">
+          {three ? <Tree3D view={view} index={index} selected={active} hover={hover} onHover={setHover}
+            matches={matches} toolbar={toolbar} onSelect={pick} onUnavailable={fallback} /> :
+            <TreeCanvas layout={layout} selectedId={active} hoveredId={hover} onHover={setHover}
+              onSelect={pick} onClear={() => pick(null)} matchIds={matches} toolbar={toolbar}
+              centerReq={center} sproutIds={noChanges} flashIds={noChanges} />}
+          <div className="st-foot">
+            <span>{three ? <Rotate3d size={15} /> : <MousePointer2 size={14} />}{three ? '拖动旋转' : '拖动平移'} · 滚轮缩放</span>
+            <span>{index.bonsai ? '盆栽视图 · 点选方向查看技能'
+              : three ? (['Ⅰ 领域 · 点选查看方向', 'Ⅱ 方向 · 点选查看技能', 'Ⅲ 技能 · 点选查看证据'][view.parent.node.depth]) : '叶片越大，练习天数越多'}</span>
+          </div>
+        </section>
+        </div>
+        <SkillPanel key={active ?? 'all'} tree={tree} layout={index} preview={preview} selected={active} potId={potId}
+          onSelect={(id) => pick(id, true)} onHover={setHover} onChange={(t) => { setTree(t); setHover(null) }}
+          onOpenPot={(id) => { setPotId(id); pick(null) }} />
+      </div>}
+    {adding && index && <AddPractice index={index} onClose={() => setAdding(false)} onSave={(t, id) => {
+      setTree(t)
+      setAdding(false)
+      pick(id)
+      if (t.nodes.find((n) => n.id === id)?.state === 'pending') toast('已保存练习，达到上级门槛后会自动长出')
+    }} />}
+    {rules && <Rules preview={!!preview} onClose={() => setRules(false)} onReset={(t) => { setTree(t); pick(null); setRules(false) }}
+      onReorganize={isDemo ? undefined : (t) => { setTree(t); pick(null); setRules(false) }} />}
+  </div>
 }

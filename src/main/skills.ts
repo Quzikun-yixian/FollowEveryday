@@ -1,51 +1,108 @@
-// 技能树培育：每篇日报落地后，让 AI 在已有的树上做一组"栽培操作"
-// 设计要点：
-// - 节点 id 稳定。AI 只能引用已有 id 或发新芽，不能随手重排，所以树不会每天变一张脸
-// - 去重靠三道闸：名字归一化匹配 → 别名表 → AI 裁决；宁可并入已有节点，也不要重复节点
-// - AI 的输出一律当作"建议"：经过校验（存在性、层数、成环、数量上限）才落到树上
-import { randomUUID } from 'crypto'
+// 技能树培育（桌面端 v2）：与网页版共享同一套 4 层（主干 → 领域 → 方向 → 技能）+ 门槛 + 黄叶/枯萎引擎
+// 持久化模型：skills.json (version: 2) 只存叶子实践记录与用户编辑叠层；读取时用共享 hierarchy() 实时派生完整树。
 import { promises as fs } from 'fs'
 import * as path from 'path'
 import { ipcMain, type WebContents } from 'electron'
-import type {
-  GrowthEntry,
-  Report,
-  SkillGrowthEvent,
-  SkillNode,
-  SkillOps,
-  SkillTree
-} from '../shared/types'
-import { SKILL_MAX_DEPTH, skillLevel } from '../shared/types'
+import type { GrowthEntry, Report, SkillEvidence, SkillGrowthEvent } from '../shared/types'
+import { domainIds } from '../shared/skills/catalog'
+import { discover, domainName, namedSkill, normalizeKey } from '../shared/skills/discovery'
+import {
+  directionKey,
+  directionOf,
+  hierarchy,
+  type Leaf,
+  type PracticeInput,
+  type SkillDestination,
+  type SkillUpdatePatch,
+  type WebTree
+} from '../shared/skills/hierarchy'
 import { streamChat } from './ai/client'
 import { state } from './state'
 import { JsonStore } from './store'
-import { clip, fmtDate } from './util'
+import { clip, fmtDate, parseDate } from './util'
 
 type Notify = (e: SkillGrowthEvent) => void
-interface ApplyResult {
-  sprouted: string[]
-  grown: string[]
+
+export interface PersistedLeaf {
+  id: string
+  name: string
+  domainId: string
+  fieldName?: string
+  direction: string
+  note?: string
+  aliases?: string[]
+  evidence: SkillEvidence[]
 }
 
-const MAX_SPROUT = 6
-const MAX_ROOTS = 8
-/** 重新培育 / 补种时，一次 AI 调用处理的日报数 */
+export interface PersistedManualEntry {
+  id: string
+  skill: {
+    id: string
+    name: string
+    domainId: string
+    fieldName?: string
+    direction: string
+    note?: string
+    aliases?: string[]
+  }
+  evidence: SkillEvidence
+}
+
+export interface PersistedSkillStore {
+  version: 2
+  leaves: PersistedLeaf[]
+  renamed: Record<string, string>
+  moved: Record<string, SkillDestination>
+  archived: string[]
+  potted: string[]
+  manual: PersistedManualEntry[]
+  appliedReportIds: string[]
+  updatedAt: number
+}
+
+interface ExtractedPractice {
+  domain: string
+  direction: string
+  skill: string
+  evidence: string
+  note?: string
+  reportId?: string
+  date?: string
+}
+
+interface GardenerV2Ops {
+  practices: ExtractedPractice[]
+  merge: { fromId: string; intoId: string; reason?: string }[]
+  move: { skillId: string; domain: string; direction: string; reason?: string }[]
+  summary: string
+}
+
+/** 补种时每次 AI 调用处理的日报数 */
 const BATCH = 5
 
-// ---------------------------------------------------------------- 存储
-
-function emptyTree(): SkillTree {
-  return { nodes: [], log: [], appliedReportIds: [], updatedAt: 0 }
+export function createEmptyV2Store(): PersistedSkillStore {
+  return {
+    version: 2,
+    leaves: [],
+    renamed: {},
+    moved: {},
+    archived: [],
+    potted: [],
+    manual: [],
+    appliedReportIds: [],
+    updatedAt: 0
+  }
 }
 
-let store: JsonStore<SkillTree> | null = null
-function getStore(): JsonStore<SkillTree> {
-  if (!store) store = new JsonStore(state.dataDir, 'skills', emptyTree())
+let store: JsonStore<PersistedSkillStore> | null = null
+let migratedChecked = false
+
+function getStore(): JsonStore<PersistedSkillStore> {
+  if (!store) store = new JsonStore<PersistedSkillStore>(state.dataDir, 'skills', createEmptyV2Store())
   return store
 }
 
 let chain: Promise<unknown> = Promise.resolve()
-/** 所有会改树的操作排队执行，日报触发的生长与手动"重新培育"不会互相踩 */
 function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   const next = chain.then(fn, fn)
   chain = next.then(
@@ -55,255 +112,289 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   return next
 }
 
-async function save(tree: SkillTree): Promise<void> {
-  tree.updatedAt = Date.now()
-  await getStore().save(tree)
-}
-
-// ---------------------------------------------------------------- 树的工具
-
-/** 补齐旧字段，修复成环或缺失的上级，清理旧版连线记录 */
-export function sanitizeTree(raw: SkillTree): SkillTree {
-  const tree: SkillTree = {
-    nodes: Array.isArray(raw?.nodes)
-      ? raw.nodes.filter((n) => n && typeof n.id === 'string' && typeof n.name === 'string')
-      : [],
-    log: [],
-    appliedReportIds: Array.isArray(raw?.appliedReportIds) ? raw.appliedReportIds : [],
-    updatedAt: raw?.updatedAt ?? 0
-  }
-  const byId = new Map(tree.nodes.map((n) => [n.id, n]))
-  for (const n of tree.nodes) {
-    n.evidence = Array.isArray(n.evidence) ? n.evidence : []
-    n.xp = Number.isFinite(n.xp) && n.xp > 0 ? Math.floor(n.xp) : 1
-    n.born = typeof n.born === 'string' ? n.born : ''
-    // 沿 parentId 往上走：走不到根（父节点缺失或成环）的，提升为根，免得布局时死循环
-    if (n.parentId === null) continue
-    const seen = new Set<string>([n.id])
-    let cur: string | null = n.parentId
-    let reachesRoot = false
-    while (cur !== null && byId.has(cur)) {
-      if (seen.has(cur)) break
-      seen.add(cur)
-      cur = byId.get(cur)!.parentId
+/** 若检测到旧版 v1 skills.json，先备份为 skills.v1.backup.json，再初始化 v2 空结构等待重种 */
+export async function loadV2Store(): Promise<PersistedSkillStore> {
+  const raw = (await getStore().load()) as unknown as Partial<PersistedSkillStore> & { nodes?: unknown[] }
+  if (raw && raw.version === 2 && Array.isArray(raw.leaves)) {
+    return {
+      version: 2,
+      leaves: raw.leaves,
+      renamed: raw.renamed ?? {},
+      moved: raw.moved ?? {},
+      archived: Array.isArray(raw.archived) ? raw.archived : [],
+      potted: Array.isArray(raw.potted) ? raw.potted : [],
+      manual: Array.isArray(raw.manual) ? raw.manual : [],
+      appliedReportIds: Array.isArray(raw.appliedReportIds) ? raw.appliedReportIds : [],
+      updatedAt: raw.updatedAt ?? 0
     }
-    if (cur === null) reachesRoot = true
-    if (!reachesRoot) n.parentId = null
   }
-  const log: (GrowthEntry & { linked?: number })[] = Array.isArray(raw?.log) ? raw.log : []
-  tree.log = log
-    .filter((entry) => entry && (entry.sprouted?.length || entry.grown?.length))
-    .slice(0, 200)
-    .map(({ linked, ...entry }) => linked ? { ...entry, summary: summarize(tree, entry) } : entry)
-  recomputeBranchXp(tree)
-  return tree
-}
-
-/** 父节点 id → 子节点；根节点挂在 null 下 */
-function childrenMap(tree: SkillTree): Map<string | null, SkillNode[]> {
-  const m = new Map<string | null, SkillNode[]>()
-  for (const n of tree.nodes) m.set(n.parentId, [...(m.get(n.parentId) ?? []), n])
-  return m
-}
-
-/** 叶子的熟练度 = 证据条数；上级 = 所有叶子之和（树干越粗，说明底下练得越多） */
-function recomputeBranchXp(tree: SkillTree): void {
-  const kids = childrenMap(tree)
-  const byId = new Map(tree.nodes.map((n) => [n.id, n]))
-  for (const n of tree.nodes) if (!kids.has(n.id)) n.xp = Math.max(1, n.evidence.length)
-  const sum = (id: string): number => {
-    const children = kids.get(id)
-    return children?.length ? children.reduce((n, c) => n + sum(c.id), 0) : byId.get(id)!.xp
+  if (!migratedChecked && raw && Array.isArray(raw.nodes) && raw.nodes.length > 0) {
+    migratedChecked = true
+    try {
+      const src = path.join(state.dataDir, 'skills.json')
+      const bak = path.join(state.dataDir, 'skills.v1.backup.json')
+      await fs.copyFile(src, bak)
+    } catch {
+      /* 备份失败不阻塞主流程 */
+    }
   }
-  for (const n of tree.nodes) if (kids.has(n.id)) n.xp = sum(n.id)
+  migratedChecked = true
+  const fresh = createEmptyV2Store()
+  await saveV2Store(fresh)
+  return fresh
 }
 
-function depthOf(tree: SkillNode[], id: string): number {
-  const byId = new Map(tree.map((n) => [n.id, n]))
-  let depth = 1
-  let cur = byId.get(id)
-  const seen = new Set<string>()
-  while (cur && cur.parentId !== null && !seen.has(cur.id)) {
-    seen.add(cur.id)
-    cur = byId.get(cur.parentId)
-    if (cur) depth++
+export async function saveV2Store(data: PersistedSkillStore): Promise<void> {
+  data.updatedAt = Date.now()
+  await getStore().save(data)
+}
+
+// ---------------------------------------------------------------- 纯派生：Store → WebTree
+
+function summaryText(sprouted: string[], grown: string[], names: Map<string, string>): string {
+  return [
+    sprouted.length ? '初次尝试「' + sprouted.map((id) => names.get(id) ?? id).join('、') + '」' : '',
+    grown.length ? '继续练习「' + grown.map((id) => names.get(id) ?? id).join('、') + '」' : ''
+  ]
+    .filter(Boolean)
+    .join('，')
+}
+
+export function buildDesktopTree(data: PersistedSkillStore, today = fmtDate(new Date())): WebTree {
+  const archived = new Set(data.archived)
+  const renamed = new Map(Object.entries(data.renamed))
+  const moved = new Map(Object.entries(data.moved))
+
+  type Bucket = {
+    id: string
+    name: string
+    domainId: string
+    fieldName?: string
+    direction: string
+    note?: string
+    aliases: string[]
+    days: Map<string, SkillEvidence[]>
   }
-  return depth
-}
 
-/** 这个节点到自己最深叶子的层数（自己算 1 层） */
-function heightOf(tree: SkillTree, id: string): number {
-  const kids = childrenMap(tree)
-  const walk = (cur: string): number => {
-    const children = kids.get(cur)
-    return children?.length ? 1 + Math.max(...children.map((c) => walk(c.id))) : 1
+  const buckets = new Map<string, Bucket>()
+
+  function addEvidence(
+    skill: {
+      id: string
+      name: string
+      domainId: string
+      fieldName?: string
+      direction: string
+      note?: string
+      aliases?: string[]
+    },
+    ev: SkillEvidence
+  ): void {
+    if (archived.has(skill.id) || !ev.date || !ev.text.trim()) return
+    let bucket = buckets.get(skill.id)
+    if (!bucket) {
+      bucket = {
+        id: skill.id,
+        name: skill.name,
+        domainId: skill.domainId,
+        fieldName: skill.fieldName,
+        direction: skill.direction,
+        note: skill.note,
+        aliases: [...(skill.aliases ?? [])],
+        days: new Map()
+      }
+      buckets.set(skill.id, bucket)
+    }
+    const list = bucket.days.get(ev.date) ?? []
+    if (!list.some((item) => item.text === ev.text)) list.push(ev)
+    bucket.days.set(ev.date, list)
   }
-  return walk(id)
-}
 
-function isDescendant(tree: SkillNode[], id: string, ancestorId: string): boolean {
-  const byId = new Map(tree.map((n) => [n.id, n]))
-  let cur = byId.get(id)
-  const seen = new Set<string>()
-  while (cur && cur.parentId !== null && !seen.has(cur.id)) {
-    seen.add(cur.id)
-    if (cur.parentId === ancestorId) return true
-    cur = byId.get(cur.parentId)
+  for (const leaf of data.leaves) {
+    for (const ev of leaf.evidence) addEvidence(leaf, ev)
   }
-  return false
+  for (const entry of data.manual) {
+    addEvidence(entry.skill, entry.evidence)
+  }
+
+  const leaves: Leaf[] = []
+  const log = new Map<string, GrowthEntry>()
+  const names = new Map<string, string>()
+
+  for (const bucket of buckets.values()) {
+    const entries = [...bucket.days].sort(([a], [b]) => a.localeCompare(b))
+    if (entries.length === 0) continue
+    const destination = moved.get(bucket.id)
+    const domainId = destination?.domain ?? bucket.domainId
+    const name = renamed.get(bucket.id) ?? bucket.name
+    names.set(bucket.id, name)
+    const fieldName =
+      destination?.fieldName ?? (destination && domainId !== bucket.domainId ? undefined : bucket.fieldName)
+    const direction = destination?.direction ?? bucket.direction
+    const aliases = [...new Set([bucket.name, ...bucket.aliases])]
+    leaves.push({
+      id: bucket.id,
+      name,
+      aliases,
+      note: bucket.note ?? `能独立完成「${name}」，说明操作步骤、结果及如何检验。`,
+      fieldName,
+      domainId,
+      direction,
+      parentId: null,
+      born: entries[0][0],
+      evidence: entries.flatMap(([, list]) => list),
+      xp: entries.length
+    })
+    for (const [date, records] of entries) {
+      const entry: GrowthEntry = log.get(date) ?? {
+        id: 'day-' + date,
+        date,
+        reportIds: [],
+        sprouted: [],
+        grown: [],
+        summary: '',
+        at: parseDate(date).getTime()
+      }
+      for (const { reportId } of records) {
+        if (reportId && !entry.reportIds.includes(reportId)) entry.reportIds.push(reportId)
+      }
+      const target = date === entries[0][0] ? entry.sprouted : entry.grown
+      if (!target.includes(bucket.id)) target.push(bucket.id)
+      log.set(date, entry)
+    }
+  }
+
+  const history = [...log.values()].sort((a, b) => b.date.localeCompare(a.date))
+  const asOf = [today, history[0]?.date ?? ''].sort().at(-1) || today
+  return {
+    nodes: hierarchy(leaves, asOf, renamed),
+    asOf,
+    pottedDomains: [...(data.potted ?? [])],
+    updatedAt: data.updatedAt || Date.now(),
+    appliedReportIds: [...data.appliedReportIds],
+    log: history.map((entry) => ({ ...entry, summary: summaryText(entry.sprouted, entry.grown, names) }))
+  }
 }
 
-function normalizeName(s: string): string {
-  return s.toLowerCase().replace(/[\s·・、，,。.!！?？:：""''“”()（）\-_/]+/g, '')
+export function upsertLeafPractice(
+  data: PersistedSkillStore,
+  input: {
+    domain: string
+    direction: string
+    skill: string
+    evidence: SkillEvidence
+    note?: string
+    aliases?: string[]
+  }
+): { id: string; sprouted: boolean; added: boolean } {
+  const domainText = input.domain.trim().slice(0, 16)
+  const dirText = input.direction.trim().slice(0, 16)
+  const skillText = input.skill.trim().slice(0, 18)
+  const rec = namedSkill(domainText, skillText, dirText)
+  const normSkill = normalizeKey(skillText)
+
+  // 优先匹配同领域下同名或同别名的已有叶子，避免重复节点
+  let existing =
+    data.leaves.find((l) => l.id === rec.id) ??
+    data.leaves.find(
+      (l) =>
+        l.domainId === rec.domain &&
+        [l.name, ...(l.aliases ?? [])].some((x) => normalizeKey(x) === normSkill)
+    )
+
+  let sprouted = false
+  if (!existing) {
+    existing = {
+      id: rec.id,
+      name: rec.name,
+      domainId: rec.domain,
+      fieldName: rec.fieldName,
+      direction: rec.direction || directionOf(rec),
+      note: input.note?.trim() || rec.criterion,
+      aliases: [...new Set([...(rec.aliases ?? []), ...(input.aliases ?? [])])],
+      evidence: []
+    }
+    data.leaves.push(existing)
+    sprouted = true
+  } else {
+    if (input.note?.trim() && !existing.note) existing.note = input.note.trim()
+    if (input.aliases?.length) {
+      existing.aliases = [...new Set([...(existing.aliases ?? []), ...input.aliases])].slice(0, 10)
+    }
+  }
+
+  const evText = clip(input.evidence.text.trim(), 160)
+  if (!evText || existing.evidence.some((e) => e.date === input.evidence.date && e.text === evText)) {
+    return { id: existing.id, sprouted: false, added: false }
+  }
+  const hadDate = existing.evidence.some((e) => e.date === input.evidence.date)
+  existing.evidence.push({ reportId: input.evidence.reportId, date: input.evidence.date, text: evText })
+  return { id: existing.id, sprouted, added: !hadDate }
 }
 
-/** 名字或别名对得上，就认为是同一个技能 */
-function findByName(tree: SkillTree, name: string): SkillNode | undefined {
-  const key = normalizeName(name)
-  if (!key) return undefined
-  return tree.nodes.find(
-    (n) => !n.archived && [n.name, ...(n.aliases ?? [])].some((x) => normalizeName(x) === key)
-  )
-}
+// ---------------------------------------------------------------- AI 园丁（3 级结构提取）
 
-function cleanName(s: string): string {
-  return s
-    .replace(/^[##\-\s·、，,。.]+|[#\-·、，,。.!！?？:：]+$/g, '')
-    .replace(/\s+/g, '')
-    .slice(0, 12)
-}
-
-function newId(): string {
-  return `s-${randomUUID().replace(/-/g, '').slice(0, 10)}`
-}
-
-// ---------------------------------------------------------------- 给 AI 看的材料
-
-function sortNodes(list: SkillNode[]): SkillNode[] {
-  return [...list].sort((a, b) => a.born.localeCompare(b.born) || a.id.localeCompare(b.id))
-}
-
-/** 树的缩进提纲：id 名称（等级/次数，别名） */
-export function treeOutline(tree: SkillTree): string {
-  const kids = childrenMap(tree)
+function treeOutlineV2(data: PersistedSkillStore): string {
+  if (!data.leaves.length) return '（还是空的，这是第一次栽种）'
+  const byDomain = new Map<string, Map<string, PersistedLeaf[]>>()
+  for (const leaf of data.leaves) {
+    if (data.archived.includes(leaf.id)) continue
+    const dName = leaf.fieldName || domainName(leaf.domainId)
+    let dirs = byDomain.get(dName)
+    if (!dirs) {
+      dirs = new Map()
+      byDomain.set(dName, dirs)
+    }
+    const list = dirs.get(leaf.direction) ?? []
+    list.push(leaf)
+    dirs.set(leaf.direction, list)
+  }
   const lines: string[] = []
-  const walk = (parent: string | null, indent: string): void => {
-    for (const n of sortNodes(kids.get(parent) ?? [])) {
-      if (n.archived) continue
-      const alias = n.aliases?.length ? `，也叫${n.aliases.join('、')}` : ''
-      lines.push(`${indent}- ${n.id} ${n.name}（${skillLevel(n.xp)}级·${n.xp}次${alias}）`)
-      walk(n.id, indent + '  ')
+  for (const [dName, dirs] of byDomain) {
+    lines.push(`- 领域：${dName}`)
+    for (const [dirName, leaves] of dirs) {
+      lines.push(`  - 方向：${dirName}`)
+      for (const l of leaves) {
+        const days = new Set(l.evidence.map((e) => e.date)).size
+        lines.push(`    - [${l.id}] ${l.name}（${days}天）`)
+      }
     }
   }
-  walk(null, '')
-  return lines.length ? lines.join('\n') : '（还是空的，这是第一次栽种）'
+  return lines.join('\n')
 }
 
 function reportMaterial(r: Report, withBody: boolean): string {
   const k = r.knowledge
-  const lines = [`## ${r.date} 的日报`]
+  const lines = [`## ${r.date}（reportId: ${r.id}）`]
   if (k?.projects?.length) lines.push(`- 涉及项目：${k.projects.join('、')}`)
   if (k?.tags?.length) lines.push(`- 标签：${k.tags.join('、')}`)
-  if (k?.accomplishments?.length) lines.push(`- 做成了什么：\n${k.accomplishments.map((a) => `  - ${clip(a, 160)}`).join('\n')}`)
-  if (k?.problems?.length) lines.push(`- 遇到的问题：${k.problems.map((p) => clip(p, 80)).join('；')}`)
-  if (withBody) lines.push(`- 日报节选：\n"""\n${clip(r.content, 1200)}\n"""`)
-  else lines.push(`- 标题：${clip(r.title, 60)}`)
+  if (k?.accomplishments?.length) {
+    lines.push(`- 做成了什么：\n${k.accomplishments.map((a) => `  - ${clip(a, 180)}`).join('\n')}`)
+  }
+  if (withBody) lines.push(`- 日报节选：\n"""\n${clip(r.content, 1000)}\n"""`)
   return lines.join('\n')
 }
 
-function material(reports: Report[], withBody: boolean): string {
-  const head =
-    reports.length === 1
-      ? '# 今天的新材料（只有这一篇）'
-      : `# 这一批要补种的日报（共 ${reports.length} 篇，按时间先后；这一批可以多长一些，最多发 10 个新芽）`
-  return `${head}\n\n${reports.map((r) => reportMaterial(r, withBody)).join('\n\n')}`
-}
-
-const GARDENER_SYSTEM = `你是「每日迹」的技能园丁。用户每天做过的事已经整理成日报，你的工作是据此记录技能实践，并把新技能挂到合适的上级。
-
-树的含义：第 1 层是领域（如 软件开发、机械设计），第 2 层是方向，第 3 层是具体技能，第 4、5 层是它下面更细的技能。上级的熟练度由下级累加，你只需要给"最具体的那一层"记一次实践。
+const GARDENER_V2_SYSTEM = `你是「每日迹」的技能园丁。请从用户的每日日报中提取真实做过的技能实践，严格归入三层结构：
+- domain（一级领域，2–8 字稳定大类）：优先复用现有领域或使用清晰领域名，如「嵌入式开发」「机械结构设计」「软件工程」「AI 应用」「交互设计」「数据工程」「硬件设计」「控制工程」「媒体制作」「研究表达」「组织与表达」。不要把项目名、工具名或具体零件名当作领域。
+- direction（二级方向，2–8 字可持续练习方向）：如「固件工程」「外设接口」「公差」「结构建模」「CNC 加工」「应用工程」「质量保障」「提示词与工作流」「宣传片制作」「活动策划」。
+- skill（三级具体技能，2–12 字可复用能力名词）：如「外设驱动开发」「固件开发与调试」「装配与干涉校核」「配合公差选取」「应用架构设计」「飞书与工具集成」。不要带版本号、项目名或纯日期活动名。
 
 栽培守则：
-1. 只认证据。日报里确实做过、练过的事才能让树生长；只是提到、没动手的不算。拿不准就不动，宁可少长，不可编造。
-2. 能归就不新建。先在现有树里找归属：意思相同的技能必须复用已有节点（grow），绝不能另起一个同义节点。
-3. 新芽要有位置。sprout 必须指定 parentId：挂到最贴切的那一级下面——通常是现有的方向（第 2 层）；如果新技能其实是某个已有技能的细分（比如"和弦转换"之于"吉他演奏"），就直接挂在那个技能下面，叶子也能再分叉；只有开辟全新领域时才允许 parentId 为 null。要挂在本次新发的芽下面时，写 "new:名称"（名称与 sprout 里的 name 一字不差）。名称是 2–8 个字的名词（如"性能优化""文献阅读"），不带动词，不带项目名和工具版本号。一次最多发 ${MAX_SPROUT} 个新芽，全树最深不超过第 ${SKILL_MAX_DEPTH} 层。
-   层级要摆正：领域是稳定的大类（全树最多 ${MAX_ROOTS} 个），具体技术不是领域。例：日报写了"用 React 修了个 bug"，而树里还没有软件开发——应当发"软件开发"（parentId 为 null）和"前端开发"（parentId 写 "new:软件开发"）两个芽，再把 React 种到"前端开发"下（parentId 写 "new:前端开发"）；如果树里已经有一个单独成根的 React，就用 move 把它挪到 "new:前端开发" 下。不要让 React、软件开发、前端开发各自成为一个根。
-4. 归错了就挪。发现现有节点挂错了地方——尤其是本该属于某个领域、却单独成根的节点——用 move 给出新的 parentId（可以是已有节点 id 或 "new:名称"；不能挪到自己的后代下面），一次可以挪多个。发现两个节点其实是一回事，用 merge 把 fromId 并入 intoId（被并入的名字会留作别名）。
-5. summary 是写给用户看的一句话：这一批日报让树有了什么变化。像朋友随口一说，不超过 40 字；确实没有变化就老实说，不要硬凑。
+1. 只认真实动手做过的证据。未完成、计划中、纯讨论或失败尝试不记录；拿不准就宁可不记。
+2. 优先复用现有树中的领域、方向和技能名称，绝不制造同义重复。
+3. 每条 practice 必须给出对应的 reportId、date（YYYY-MM-DD）和来自日报的简洁 evidence（不超过 120 字）。
+4. 同一篇日报可以提取多条不同技能，但只提取真正体现能力练习的部分（每篇通常 1–5 条）。
 
-只输出一个 JSON 对象，不要输出任何其它文字：
-{"grow":[{"nodeId":"已有节点id","evidence":"日报里的原话或概括","note":"可选"}],"sprout":[{"name":"新技能","parentId":"上级id、null 或 new:名称","evidence":"日报里的依据","note":"一句话说明它是什么"}],"move":[{"nodeId":"节点id","parentId":"新的上级id或new:名称","reason":"原因"}],"merge":[{"fromId":"节点id","intoId":"节点id","reason":"原因"}],"summary":"给用户看的一句话"}
-没有某类操作就给空数组。`
+只输出一个 JSON 对象，不要输出其它文字：
+{"practices":[{"domain":"领域","direction":"方向","skill":"具体技能","evidence":"日报依据","note":"一句话检验标准","reportId":"日报id","date":"YYYY-MM-DD"}],"summary":"一句话说明本次变化（不超过40字）"}`
 
-const PRUNER_SYSTEM = `你是「每日迹」的技能园丁，现在要做一次修剪：把这棵技能树里明显重复的技能合并，把挂错位置的挪到更合适的上级。
+const PRUNER_V2_SYSTEM = `你是「每日迹」的技能园丁，请检查现有技能树（领域 → 方向 → 具体技能），找出明显同义重复的技能进行 merge，或把归类明显不当的技能 move 到更合适的领域与方向。
+规则：
+1. 不新增技能、不删除证据；拿不准的保持不动。
+2. 只输出一个 JSON 对象：
+{"merge":[{"fromId":"被合并技能id","intoId":"保留技能id","reason":"原因"}],"move":[{"skillId":"技能id","domain":"目标领域名","direction":"目标方向名","reason":"原因"}],"summary":"一句话说明梳理结果"}`
 
-修剪守则：
-1. 只做两件事：merge（同义重复的节点合并）、move（归类明显不当的挪位置，不能挪到自己的后代下面）。
-2. 不新增节点、不删除节点、不改名、不改动证据。拿不准的就不要动——稳定比"更漂亮"重要。
-3. 领域（第 1 层，parentId 为 null）尽量保持不动；全树最深不超过第 ${SKILL_MAX_DEPTH} 层。
-
-只输出一个 JSON 对象，不要输出任何其它文字：
-{"move":[{"nodeId":"…","parentId":"…","reason":"…"}],"merge":[{"fromId":"…","intoId":"…","reason":"…"}],"summary":"一句话说明这次修剪做了什么"}`
-
-// ---------------------------------------------------------------- 解析与落地
-
-function normalizeOps(raw: Record<string, unknown>): SkillOps {
-  const arr = (v: unknown): Record<string, unknown>[] =>
-    Array.isArray(v) ? (v.filter((x) => x && typeof x === 'object') as Record<string, unknown>[]) : []
-  const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
-  const ops: SkillOps = { grow: [], sprout: [], move: [], merge: [], summary: str(raw.summary, 80) }
-  for (const g of arr(raw.grow)) {
-    const nodeId = str(g.nodeId, 40)
-    const evidence = str(g.evidence, 200)
-    if (nodeId && evidence) ops.grow.push({ nodeId, evidence, note: str(g.note, 120) || undefined })
-  }
-  for (const s of arr(raw.sprout)) {
-    const name = cleanName(str(s.name, 24))
-    const evidence = str(s.evidence, 200)
-    if (name.length >= 2 && evidence) {
-      ops.sprout.push({
-        name,
-        parentId: typeof s.parentId === 'string' && s.parentId.trim() ? s.parentId.trim().slice(0, 40) : null,
-        evidence,
-        note: str(s.note, 120) || undefined
-      })
-    }
-  }
-  for (const m of arr(raw.move)) {
-    const nodeId = str(m.nodeId, 40)
-    const parentId = str(m.parentId, 40)
-    if (nodeId && parentId) ops.move.push({ nodeId, parentId, reason: str(m.reason, 120) || undefined })
-  }
-  for (const m of arr(raw.merge)) {
-    const fromId = str(m.fromId, 40)
-    const intoId = str(m.intoId, 40)
-    if (fromId && intoId) ops.merge.push({ fromId, intoId, reason: str(m.reason, 120) || undefined })
-  }
-  return ops
-}
-
-/** 从模型输出里抠出第一个能解析的 JSON 对象：容忍前后的思考文字、代码围栏和尾随说明 */
-function parseOps(text: string): SkillOps | null {
-  const t = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
-  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const fromFence = fence ? tryParse(fence[1]) : null
-  return fromFence ?? tryParse(t)
-}
-
-function tryParse(s: string): SkillOps | null {
-  for (let start = s.indexOf('{'); start !== -1; start = s.indexOf('{', start + 1)) {
-    const end = matchBrace(s, start)
-    if (end === -1) continue
-    try {
-      return normalizeOps(JSON.parse(s.slice(start, end + 1)) as Record<string, unknown>)
-    } catch {
-      /* 这个左括号不是起点，试下一个 */
-    }
-  }
-  return null
-}
-
-/** 找到与 start 处左括号配对的右括号（跳过字符串里的括号） */
 function matchBrace(s: string, start: number): number {
   let depth = 0
   let inStr = false
@@ -326,227 +417,176 @@ function matchBrace(s: string, start: number): number {
   return -1
 }
 
-async function askGardener(system: string, user: string): Promise<SkillOps | null> {
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  const cleaned = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+  const fence = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidates = fence ? [fence[1], cleaned] : [cleaned]
+  for (const s of candidates) {
+    for (let start = s.indexOf('{'); start !== -1; start = s.indexOf('{', start + 1)) {
+      const end = matchBrace(s, start)
+      if (end === -1) continue
+      try {
+        const parsed = JSON.parse(s.slice(start, end + 1))
+        if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>
+      } catch {
+        /* 尝试下一个左括号 */
+      }
+    }
+  }
+  return null
+}
+
+function normalizeV2Ops(raw: Record<string, unknown>): GardenerV2Ops {
+  const arr = (v: unknown): Record<string, unknown>[] =>
+    Array.isArray(v) ? (v.filter((x) => x && typeof x === 'object') as Record<string, unknown>[]) : []
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+
+  const practices: ExtractedPractice[] = []
+  for (const p of arr(raw.practices)) {
+    const domain = str(p.domain, 16)
+    const direction = str(p.direction, 16)
+    const skill = str(p.skill, 18)
+    const evidence = str(p.evidence, 180)
+    if (domain.length >= 2 && direction.length >= 2 && skill.length >= 2 && evidence) {
+      practices.push({
+        domain,
+        direction,
+        skill,
+        evidence,
+        note: str(p.note, 120) || undefined,
+        reportId: str(p.reportId, 80) || undefined,
+        date: str(p.date, 20) || undefined
+      })
+    }
+  }
+
+  const merge = arr(raw.merge)
+    .map((m) => ({ fromId: str(m.fromId, 100), intoId: str(m.intoId, 100), reason: str(m.reason, 80) }))
+    .filter((m) => m.fromId && m.intoId && m.fromId !== m.intoId)
+
+  const move = arr(raw.move)
+    .map((m) => ({
+      skillId: str(m.skillId, 100),
+      domain: str(m.domain, 16),
+      direction: str(m.direction, 16),
+      reason: str(m.reason, 80)
+    }))
+    .filter((m) => m.skillId && m.domain && m.direction)
+
+  return { practices, merge, move, summary: str(raw.summary, 80) }
+}
+
+async function askGardenerV2(system: string, user: string): Promise<GardenerV2Ops | null> {
   const settings = await state.getSettings()
   if (!settings.ai.apiKey) return null
-  // 带思考的慢模型一次要两三分钟，超时给足；失败就抛出去，由调用方交代
   const text = await streamChat({
-    ai: { ...settings.ai, temperature: 0.3 },
+    ai: { ...settings.ai, temperature: 0.25 },
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: user }
     ],
     timeoutMs: 300_000
   })
-  return parseOps(text)
+  const obj = parseJsonObject(text)
+  return obj ? normalizeV2Ops(obj) : null
 }
 
-/** 把 AI 的"栽培操作"落到树上。所有非法操作都会被静默丢弃，不会弄坏树。 */
-export function applyOps(
-  tree: SkillTree,
-  ops: SkillOps,
-  ctx: { reportId: string; date: string; maxSprout?: number }
-): ApplyResult {
-  const out: ApplyResult = { sprouted: [], grown: [] }
-  const fresh: SkillNode[] = []
-  const byId = () => new Map(tree.nodes.map((n) => [n.id, n]))
-  const remap = new Map<string, string>()
-  const resolve = (ref: string): SkillNode | undefined => {
-    if (ref.startsWith('new:')) {
-      // 约定写法是 "new:名称"（名称与 sprout 里的 name 一致）；AI 偶尔写成序号时按"第几个"理解，从 1 开始
-      const key = ref.slice(4).trim()
-      if (/^\d+$/.test(key)) return fresh[Number(key) - 1]
-      return fresh.find((n) => n && cleanName(n.name) === cleanName(key))
-    }
-    let cur = ref
-    for (let i = 0; i < 4 && remap.has(cur); i++) cur = remap.get(cur)!
-    return byId().get(cur)
-  }
-  const activeRoots = (): SkillNode[] => tree.nodes.filter((n) => n.parentId === null && !n.archived)
-  const addEvidence = (node: SkillNode, evidence: string): boolean => {
-    const text = clip(evidence, 160)
-    if (!text || node.evidence.some((e) => e.reportId === ctx.reportId && e.text === text)) return false
-    node.evidence.push({ reportId: ctx.reportId, date: ctx.date, text })
-    return true
-  }
+// ---------------------------------------------------------------- 生长与补种
 
-  // 1) 先并重复：后面的操作引用到被并入的节点时，自动改指向保留下来的那个
-  for (const m of ops.merge) {
-    const from = resolve(m.fromId)
-    const into = resolve(m.intoId)
-    if (!from || !into || from === into || from.archived || into.archived) continue
-    if (isDescendant(tree.nodes, into.id, from.id)) continue
-    for (const child of tree.nodes) if (child.parentId === from.id) child.parentId = into.id
-    into.aliases = [...new Set([...(into.aliases ?? []), from.name, ...(from.aliases ?? [])])].slice(0, 8)
-    into.evidence.push(...from.evidence)
-    from.evidence = []
-    from.archived = true
-    from.parentId = into.id
-    remap.set(from.id, into.id)
-  }
-
-  // 2) 挪位置：不能成环，挪过去以后子树也不能超过最大层数
-  //    目标是"本次新发的芽"的挪动，要等发完芽再补做一次（见 2b）
-  const applyMove = (mv: SkillOps['move'][number]): void => {
-    const node = resolve(mv.nodeId)
-    if (!node || node.archived) return
-    let target = resolve(mv.parentId)
-    if (target && target.archived) target = undefined
-    if (target && (target.id === node.id || isDescendant(tree.nodes, target.id, node.id))) return
-    if (target) {
-      // 放不下就往上找一级放得下的祖先
-      const map = byId()
-      while (target && depthOf(tree.nodes, target.id) + heightOf(tree, node.id) > SKILL_MAX_DEPTH) {
-        target = target.parentId ? map.get(target.parentId) : undefined
-      }
-    }
-    if (!target && node.parentId !== null && activeRoots().length >= MAX_ROOTS) return
-    if (target && target.id === node.parentId) return
-    node.parentId = target ? target.id : null
-  }
-  for (const mv of ops.move) applyMove(mv)
-
-  // 3) 长个儿
-  for (const g of ops.grow) {
-    const node = resolve(g.nodeId)
-    if (!node || node.archived) continue
-    if (addEvidence(node, g.evidence)) {
-      if (g.note) node.note = g.note
-      out.grown.push(node.id)
-    }
-  }
-
-  // 4) 发新芽：名字撞上已有技能的，当作长个儿处理
-  //    fresh 的下标必须与 sprout 数组对齐，AI 用 new:序号 引用时才不会错位
-  const buds = ops.sprout.slice(0, ctx.maxSprout ?? MAX_SPROUT)
-  for (let i = 0; i < buds.length; i++) {
-    const s = buds[i]
-    const existing = findByName(tree, s.name)
-    if (existing) {
-      if (addEvidence(existing, s.evidence)) out.grown.push(existing.id)
-      fresh[i] = existing
-      continue
-    }
-    let parent = s.parentId ? resolve(s.parentId) : undefined
-    if (parent && parent.archived) parent = undefined
-    const map = byId()
-    while (parent && depthOf(tree.nodes, parent.id) + 1 > SKILL_MAX_DEPTH) {
-      parent = parent.parentId ? map.get(parent.parentId) : undefined
-    }
-    // 没给上级、领域又已经够多时，挂到最兴旺的那个领域下，别让树散成一丛灌木
-    if (!parent && activeRoots().length >= MAX_ROOTS) {
-      parent = activeRoots().sort((a, b) => b.xp - a.xp)[0]
-    }
-    const node: SkillNode = {
-      id: newId(),
-      name: s.name,
-      parentId: parent ? parent.id : null,
-      xp: 1,
-      note: s.note,
-      born: ctx.date,
-      evidence: []
-    }
-    addEvidence(node, s.evidence)
-    tree.nodes.push(node)
-    fresh[i] = node
-    out.sprouted.push(node.id)
-  }
-  // 2b) 刚才引用了新芽的挪动，现在补做：比如"先开出'软件开发'这个领域，再把已有的 React 挪进去"
-  for (const mv of ops.move) {
-    if (mv.parentId.startsWith('new:') || mv.nodeId.startsWith('new:')) applyMove(mv)
-  }
-
-  for (const n of tree.nodes) n.evidence = n.evidence.slice(-50)
-  recomputeBranchXp(tree)
-  return out
-}
-
-function nameOf(tree: SkillTree, id: string): string {
-  return tree.nodes.find((n) => n.id === id)?.name ?? ''
-}
-
-/** AI 没给 summary 时的兜底文案 */
-function summarize(tree: SkillTree, result: ApplyResult): string {
-  const parts: string[] = []
-  const sprouted = result.sprouted.map((id) => nameOf(tree, id)).filter(Boolean)
-  const grown = result.grown.map((id) => nameOf(tree, id)).filter(Boolean)
-  if (sprouted.length) parts.push(`长出了 ${sprouted.slice(0, 3).join('、')}${sprouted.length > 3 ? ' 等' : ''}`)
-  if (grown.length) parts.push(`${grown.slice(0, 3).join('、')}${grown.length > 3 ? ' 等' : ''}又熟练了一些`)
-  return parts.length ? parts.join('，') : '树没有变化，根扎得更深了'
-}
-
-function pushLog(tree: SkillTree, ctx: { ids: string[]; date: string }, result: ApplyResult, summary: string): void {
-  if (result.sprouted.length + result.grown.length === 0) return
-  const entry: GrowthEntry = {
-    id: randomUUID(),
-    date: ctx.date,
-    reportIds: ctx.ids,
-    sprouted: result.sprouted,
-    grown: result.grown,
-    summary,
-    at: Date.now()
-  }
-  tree.log.unshift(entry)
-  tree.log = tree.log.slice(0, 200)
-}
-
-// ---------------------------------------------------------------- 对外：读 / 生长 / 修剪
-
-export async function getSkillTree(): Promise<SkillTree> {
-  return sanitizeTree(await getStore().load())
-}
-
-/** 还没种到树上的日报，按时间先后排好 */
-async function unappliedReports(tree: SkillTree): Promise<Report[]> {
+async function unappliedReports(data: PersistedSkillStore): Promise<Report[]> {
   return (await state.listReports())
-    .filter((r) => r.template !== 'weekly' && !tree.appliedReportIds.includes(r.id))
+    .filter((r) => r.template !== 'weekly' && !data.appliedReportIds.includes(r.id))
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
 }
 
-/** 出错时留一行记录：安装包里看不到控制台，排查全靠它 */
 async function logFailure(scene: string, e: unknown): Promise<void> {
   const msg = e instanceof Error ? e.message : String(e)
   console.log(`[skills] ${scene}失败：`, msg)
   try {
-    await fs.appendFile(path.join(state.dataDir, 'skills.log'), `${new Date().toISOString()} ${scene}失败：${msg.slice(0, 300)}\n`, 'utf8')
+    await fs.appendFile(
+      path.join(state.dataDir, 'skills.log'),
+      `${new Date().toISOString()} ${scene}失败：${msg.slice(0, 300)}\n`,
+      'utf8'
+    )
   } catch {
-    /* 日志写不进去就算了 */
+    /* ignore */
   }
 }
 
-/** 把一批还没种过的日报交给 AI，落成树上的变化。成功返回种下的篇数；失败就抛错且不标记，下次进来会重试 */
-async function growBatch(reports: Report[], notify?: Notify): Promise<number> {
-  const tree = sanitizeTree(await getStore().load())
-  const fresh = reports.filter((r) => !tree.appliedReportIds.includes(r.id))
-  if (fresh.length === 0) return 0
-  const settings = await state.getSettings()
-  if (!settings.ai.apiKey) return 0
+function applyDeterministicFallback(data: PersistedSkillStore, reports: Report[]): { sprouted: string[]; grown: string[] } {
+  const sprouted = new Set<string>()
+  const grown = new Set<string>()
+  for (const r of reports) {
+    for (const text of r.knowledge?.accomplishments ?? []) {
+      const rec = discover(text, r)
+      if (!rec) continue
+      const res = upsertLeafPractice(data, {
+        domain: rec.fieldName || domainName(rec.domain),
+        direction: directionOf(rec),
+        skill: rec.name,
+        note: rec.criterion,
+        aliases: rec.aliases,
+        evidence: { reportId: r.id, date: r.date, text }
+      })
+      if (res.sprouted) sprouted.add(res.id)
+      else if (res.added) grown.add(res.id)
+    }
+  }
+  return { sprouted: [...sprouted], grown: [...grown] }
+}
 
-  const ops = await askGardener(
-    GARDENER_SYSTEM,
-    `# 现在的树\n${treeOutline(tree)}\n\n${material(fresh, fresh.length === 1)}`
-  )
-  if (process.env.FED_SKILLS_DEBUG && ops) console.log('[skills] ops', JSON.stringify(ops))
-  // 解析不出可用的操作也算失败：不能把这几篇标成"种过了"，否则它们永远长不出来
-  if (!ops) throw new Error('AI 没有返回可用的栽培结果')
-  const last = fresh[fresh.length - 1]
-  // 第一天要立骨架、补种时一次好几篇：允许多发几个芽；平时克制一些，树才稳
-  const maxSprout = fresh.length > 1 ? 10 : tree.nodes.length === 0 ? 8 : MAX_SPROUT
-  const result = applyOps(tree, ops, { reportId: last.id, date: last.date, maxSprout })
-  const summary = ops.summary || summarize(tree, result)
-  tree.appliedReportIds.push(...fresh.map((r) => r.id))
-  pushLog(tree, { ids: fresh.map((r) => r.id), date: last.date }, result, summary)
-  await save(tree)
+async function growBatch(reports: Report[], notify?: Notify): Promise<number> {
+  const data = await loadV2Store()
+  const fresh = reports.filter((r) => !data.appliedReportIds.includes(r.id))
+  if (fresh.length === 0) return 0
+
+  const settings = await state.getSettings()
+  const sprouted = new Set<string>()
+  const grown = new Set<string>()
+  let summary = ''
+
+  if (settings.ai.apiKey) {
+    const prompt = `# 现有技能树\n${treeOutlineV2(data)}\n\n# 本批日报（共 ${fresh.length} 篇）\n\n${fresh
+      .map((r) => reportMaterial(r, fresh.length === 1))
+      .join('\n\n')}`
+    const ops = await askGardenerV2(GARDENER_V2_SYSTEM, prompt)
+    if (!ops) throw new Error('AI 没有返回可用的栽培结果')
+    const reportById = new Map(fresh.map((r) => [r.id, r]))
+    const fallbackReport = fresh[fresh.length - 1]
+    for (const p of ops.practices) {
+      const ref = (p.reportId && reportById.get(p.reportId)) || fresh.find((r) => r.date === p.date) || fallbackReport
+      const res = upsertLeafPractice(data, {
+        domain: p.domain,
+        direction: p.direction,
+        skill: p.skill,
+        note: p.note,
+        evidence: { reportId: ref.id, date: p.date || ref.date, text: p.evidence }
+      })
+      if (res.sprouted) sprouted.add(res.id)
+      else if (res.added) grown.add(res.id)
+    }
+    summary = ops.summary
+  } else {
+    const fb = applyDeterministicFallback(data, fresh)
+    fb.sprouted.forEach((id) => sprouted.add(id))
+    fb.grown.forEach((id) => grown.add(id))
+  }
+
+  data.appliedReportIds.push(...fresh.map((r) => r.id))
+  await saveV2Store(data)
+
+  const tree = buildDesktopTree(data)
+  const names = new Map(tree.nodes.map((n) => [n.id, n.name]))
+  const finalSummary = summary || summaryText([...sprouted], [...grown], names)
   notify?.({
-    summary,
-    sprouted: result.sprouted.length,
-    grown: result.grown.length,
-    pending: (await unappliedReports(tree)).length
+    summary: finalSummary,
+    sprouted: sprouted.size,
+    grown: grown.size,
+    pending: (await unappliedReports(data)).length
   })
   return fresh.length
 }
 
-/** 日报落地后调用：不阻塞界面，长完再通知；没长出来也要说一声 */
 export function growAfterReport(report: Report, notify?: Notify): void {
   if (report.template === 'weekly') return
   void exclusive(async () => {
@@ -559,9 +599,8 @@ export function growAfterReport(report: Report, notify?: Notify): void {
   })
 }
 
-/** 补种：功能上线之前就已经存在的日报，几个一批地种上去。一批失败不拖累后面的，连着失败两批就先停 */
 export async function backfillSkillTree(notify?: Notify): Promise<void> {
-  const pending = await unappliedReports(sanitizeTree(await getStore().load()))
+  const pending = await unappliedReports(await loadV2Store())
   let failures = 0
   for (let i = 0; i < pending.length; i += BATCH) {
     try {
@@ -569,14 +608,19 @@ export async function backfillSkillTree(notify?: Notify): Promise<void> {
     } catch (e) {
       failures++
       await logFailure('补种', e)
-      notify?.({ summary: '', sprouted: 0, grown: 0, error: e instanceof Error ? e.message : String(e), pending: pending.length - i })
+      notify?.({
+        summary: '',
+        sprouted: 0,
+        grown: 0,
+        error: e instanceof Error ? e.message : String(e),
+        pending: pending.length - i
+      })
       if (failures >= 2) break
     }
   }
 }
 
 let backfillQueued = false
-/** 页面来读树时顺带触发补种；正在补的时候就不用再排一次 */
 function queueBackfill(notify?: Notify): void {
   if (backfillQueued) return
   backfillQueued = true
@@ -590,53 +634,158 @@ function queueBackfill(notify?: Notify): void {
   })
 }
 
-async function regrow(notify?: Notify): Promise<SkillTree> {
-  await getStore().save(emptyTree())
+// ---------------------------------------------------------------- 用户交互操作
+
+async function getSkillTree(): Promise<WebTree> {
+  const data = await loadV2Store()
+  const tree = buildDesktopTree(data)
+  tree.pendingReports = (await unappliedReports(data)).length
+  return tree
+}
+
+async function regrow(notify?: Notify): Promise<WebTree> {
+  const fresh = createEmptyV2Store()
+  await saveV2Store(fresh)
   await backfillSkillTree(notify)
   return getSkillTree()
 }
 
-async function reorganize(): Promise<SkillTree> {
+async function reorganize(): Promise<WebTree> {
   const settings = await state.getSettings()
   if (!settings.ai.apiKey) throw new Error('尚未配置 API Key，请到「设置」中填写')
-  const tree = sanitizeTree(await getStore().load())
-  if (tree.nodes.filter((n) => !n.archived).length < 3) return tree
-  const ops = await askGardener(PRUNER_SYSTEM, `# 现在的树\n${treeOutline(tree)}`)
+  const data = await loadV2Store()
+  if (data.leaves.length < 3) return buildDesktopTree(data)
+  const ops = await askGardenerV2(PRUNER_V2_SYSTEM, `# 现有技能树\n${treeOutlineV2(data)}`)
   if (!ops) throw new Error('AI 没有返回可用的梳理结果')
-  ops.grow = []
-  ops.sprout = []
-  applyOps(tree, ops, { reportId: '', date: fmtDate(new Date()) })
-  await save(tree)
-  return tree
+
+  // 1) 合并同义技能
+  for (const m of ops.merge) {
+    const from = data.leaves.find((l) => l.id === m.fromId)
+    const into = data.leaves.find((l) => l.id === m.intoId)
+    if (!from || !into || from === into) continue
+    into.aliases = [...new Set([...(into.aliases ?? []), from.name, ...(from.aliases ?? [])])].slice(0, 10)
+    for (const ev of from.evidence) {
+      if (!into.evidence.some((e) => e.date === ev.date && e.text === ev.text)) into.evidence.push(ev)
+    }
+    data.leaves = data.leaves.filter((l) => l.id !== from.id)
+    delete data.renamed[from.id]
+    delete data.moved[from.id]
+  }
+  // 2) 调整归属
+  for (const mv of ops.move) {
+    const leaf = data.leaves.find((l) => l.id === mv.skillId)
+    if (!leaf) continue
+    const rec = namedSkill(mv.domain, leaf.name, mv.direction)
+    leaf.domainId = rec.domain
+    leaf.fieldName = rec.fieldName
+    leaf.direction = mv.direction
+    delete data.moved[leaf.id]
+  }
+  await saveV2Store(data)
+  return getSkillTree()
 }
 
-async function moveSkill(id: string, parentId: string | null): Promise<SkillTree> {
-  const tree = sanitizeTree(await getStore().load())
-  const node = tree.nodes.find((n) => n.id === id && !n.archived)
-  if (node) {
-    const parent = parentId ? tree.nodes.find((n) => n.id === parentId && !n.archived) : undefined
-    const ok = parentId === null || (!!parent && parent.id !== node.id && !isDescendant(tree.nodes, parentId, node.id))
-    if (ok) {
-      node.parentId = parent ? parent.id : null
-      recomputeBranchXp(tree)
-      await save(tree)
+async function updateSkill(id: string, patch: SkillUpdatePatch): Promise<WebTree> {
+  const data = await loadV2Store()
+  const tree = buildDesktopTree(data)
+  const node = tree.nodes.find((s) => s.id === id)
+  if (node?.depth === 0 || (!node && !data.archived.includes(id))) throw new Error('找不到这一项')
+
+  let parentId = node?.parentId ?? null
+  let destination: SkillDestination | undefined
+  if (patch.destination) {
+    const { domain } = patch.destination
+    const fieldName = patch.destination.fieldName?.trim() || undefined
+    if (
+      node?.depth !== 3 ||
+      !(
+        (domain.startsWith('field/') && (fieldName || domainName(domain).trim())) ||
+        domainIds.some((k) => k === domain)
+      )
+    ) {
+      throw new Error('请选择有效的领域')
+    }
+    const current = tree.nodes.find((n) => n.id === parentId)!
+    const input = patch.destination.direction?.trim() ?? current.aliases?.[0] ?? current.name
+    if (!input || input.length > 18) throw new Error('方向名称需为 1 到 18 个字符')
+    const existing = tree.nodes.find((n) => n.depth === 2 && n.parentId === domain && n.name === input)
+    const direction = existing?.aliases?.[0] ?? input
+    destination = { domain, fieldName: domain.startsWith('field/') ? fieldName : undefined, direction }
+    parentId = directionKey(domain, direction)
+  }
+
+  const name = patch.name?.trim() ?? node?.name
+  if (name !== undefined) {
+    if (!name || name.length > 18) throw new Error('名称需为 1 到 18 个字符')
+    if (tree.nodes.some((n) => n.id !== id && n.parentId === parentId && n.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('该分枝下已有同名项目')
     }
   }
-  return tree
+
+  if (destination) data.moved[id] = destination
+  if (patch.name !== undefined && name) data.renamed[id] = name
+  if (patch.archived && node?.depth === 3) {
+    if (!data.archived.includes(id)) data.archived.push(id)
+  }
+  if (patch.archived === false) {
+    data.archived = data.archived.filter((x) => x !== id)
+  }
+  if (typeof patch.potted === 'boolean') {
+    if (node?.depth !== 1) throw new Error('只有一级领域可以移栽到盆栽')
+    if (patch.potted) {
+      if (!data.potted.includes(id)) data.potted.push(id)
+    } else {
+      data.potted = data.potted.filter((x) => x !== id)
+    }
+  }
+  await saveV2Store(data)
+  return getSkillTree()
 }
 
-async function updateSkill(id: string, patch: { name?: string; archived?: boolean }): Promise<SkillTree> {
-  const tree = sanitizeTree(await getStore().load())
-  const node = tree.nodes.find((n) => n.id === id)
-  if (node) {
-    const name = patch.name !== undefined ? cleanName(patch.name) : ''
-    if (name.length >= 2) node.name = name
-    if (typeof patch.archived === 'boolean') node.archived = patch.archived || undefined
-    if (!node.archived && node.parentId && tree.nodes.find((n) => n.id === node.parentId)?.archived) node.parentId = null
-    recomputeBranchXp(tree)
-    await save(tree)
+async function moveSkill(id: string, parent: string | null, direction?: string): Promise<WebTree> {
+  if (!parent) throw new Error('请选择有效的领域')
+  return updateSkill(id, { destination: { domain: parent, direction } })
+}
+
+async function recordPractice(input: PracticeInput): Promise<{ tree: WebTree; id: string }> {
+  const field = input.field.trim()
+  const direction = input.direction.trim()
+  const name = input.name.trim()
+  const text = input.text.trim()
+  const date = input.date.trim() || fmtDate(new Date())
+  if (!field || !direction || !name || !text) throw new Error('请填写完整的练习信息')
+
+  const data = await loadV2Store()
+  const { nodes } = buildDesktopTree(data)
+  const domain = nodes.find((n) => n.depth === 1 && n.name === field)
+  const parent = nodes.find((n) => n.depth === 2 && n.parentId === domain?.id && n.name === direction)
+  const previous = nodes.find((n) => n.depth === 3 && n.parentId === parent?.id && n.name === name)
+  const fieldTitle = domain?.aliases?.[0] ?? field
+  const skill = namedSkill(fieldTitle, name, parent?.aliases?.[0] ?? direction)
+  if (previous) {
+    skill.id = previous.id
+    skill.name = previous.aliases?.[0] ?? previous.name
+    skill.criterion = previous.note ?? skill.criterion
+    skill.aliases = previous.aliases ?? []
   }
-  return tree
+
+  data.archived = data.archived.filter((x) => x !== skill.id)
+  const entryId = 'manual-' + Date.now() + '-' + data.manual.length
+  data.manual.push({
+    id: entryId,
+    skill: {
+      id: skill.id,
+      name: skill.name,
+      domainId: skill.domain,
+      fieldName: skill.fieldName,
+      direction: skill.direction || directionOf(skill),
+      note: skill.criterion,
+      aliases: skill.aliases
+    },
+    evidence: { reportId: entryId, date, text: clip(text, 160) }
+  })
+  await saveV2Store(data)
+  return { tree: await getSkillTree(), id: skill.id }
 }
 
 function sendTo(sender: WebContents, event: SkillGrowthEvent): void {
@@ -647,18 +796,16 @@ function sendTo(sender: WebContents, event: SkillGrowthEvent): void {
 
 export function registerSkillIpc(): void {
   ipcMain.handle('skills:get', async (e) => {
-    // 先把现有的树交出去，再在后台补种功能上线前的旧日报；每长一批就推一次，页面上能看到树一截一截长出来
     queueBackfill((event) => sendTo(e.sender, event))
-    const tree = await getSkillTree()
-    // 告诉页面还有多少篇在排队：树还空白时显示"正在种"，而不是让人以为坏了
-    return { ...tree, pendingReports: (await unappliedReports(tree)).length }
+    return getSkillTree()
   })
   ipcMain.handle('skills:regrow', async (e) => exclusive(() => regrow((event) => sendTo(e.sender, event))))
   ipcMain.handle('skills:reorganize', async () => exclusive(() => reorganize()))
-  ipcMain.handle('skills:move', (_e, payload: { id: string; parentId: string | null }) =>
-    exclusive(() => moveSkill(payload.id, payload.parentId))
+  ipcMain.handle('skills:move', (_e, payload: { id: string; parentId: string | null; direction?: string }) =>
+    exclusive(() => moveSkill(payload.id, payload.parentId, payload.direction))
   )
-  ipcMain.handle('skills:update', (_e, payload: { id: string; patch: { name?: string; archived?: boolean } }) =>
+  ipcMain.handle('skills:update', (_e, payload: { id: string; patch: SkillUpdatePatch }) =>
     exclusive(() => updateSkill(payload.id, payload.patch))
   )
+  ipcMain.handle('skills:recordPractice', (_e, payload: PracticeInput) => exclusive(() => recordPractice(payload)))
 }

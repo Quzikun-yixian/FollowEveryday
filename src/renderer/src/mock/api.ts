@@ -18,7 +18,6 @@ import type {
   Report,
   Settings,
   SkillGrowthEvent,
-  SkillTree,
   StreakInfo,
   TemplateId,
   Turn
@@ -27,7 +26,8 @@ import { AGENT_LABELS, TEMPLATE_LABELS } from '../../../shared/types'
 import { SYSTEM_PROMPT, TEMPLATE_INSTRUCTIONS } from '../../../shared/prompts'
 import type { StreamEvent } from '../api'
 import { addDays, fmtDate, parseDate } from '../util'
-import * as skills from './skills'
+import * as skills from './skills.web'
+import type { PracticeInput, SkillUpdatePatch, WebTree } from '../../../shared/skills/hierarchy'
 import {
   AGENT_NAMES,
   DEMO_GOALS,
@@ -593,12 +593,14 @@ export const mockApi = {
   onReportDone: (cb: Handler): (() => void) => on('done', cb),
   onReportError: (cb: Handler): (() => void) => on('error', cb),
 
-  // 技能树（规则派生，见 ./skills）
-  getSkillTree: (): Promise<SkillTree> => skills.getSkillTree(),
-  regrowSkillTree: (): Promise<SkillTree> => skills.regrowSkillTree(),
-  reorganizeSkillTree: (): Promise<SkillTree> => skills.reorganizeSkillTree(),
-  moveSkill: (id: string, parentId: string | null): Promise<SkillTree> => skills.moveSkill(id, parentId),
-  updateSkill: (id: string, patch: { name?: string; archived?: boolean }): Promise<SkillTree> =>
-    skills.updateSkill(id, patch),
+  // 技能树（规则派生，见 ./skills.web）
+  getSkillTree: (): Promise<WebTree> => skills.getSkillTree(),
+  regrowSkillTree: (): Promise<WebTree> => skills.regrowSkillTree(),
+  reorganizeSkillTree: (): Promise<WebTree> => skills.reorganizeSkillTree(),
+  moveSkill: (id: string, parentId: string | null, direction?: string): Promise<WebTree> =>
+    skills.moveSkill(id, parentId, direction),
+  updateSkill: (id: string, patch: SkillUpdatePatch): Promise<WebTree> => skills.updateSkill(id, patch),
+  recordPractice: async (input: PracticeInput): Promise<{ tree: WebTree; id: string }> =>
+    skills.recordPractice(input.field, input.direction, input.name, input.text, input.date),
   onSkillsGrown: (cb: (e: SkillGrowthEvent) => void): (() => void) => skills.onSkillsGrown(cb)
 }

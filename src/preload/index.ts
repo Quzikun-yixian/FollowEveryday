@@ -52,8 +52,10 @@ const api = {
   getSkillTree: () => ipcRenderer.invoke('skills:get'),
   regrowSkillTree: () => ipcRenderer.invoke('skills:regrow'),
   reorganizeSkillTree: () => ipcRenderer.invoke('skills:reorganize'),
-  moveSkill: (id: string, parentId: string | null) => ipcRenderer.invoke('skills:move', { id, parentId }),
+  moveSkill: (id: string, parentId: string | null, direction?: string) =>
+    ipcRenderer.invoke('skills:move', { id, parentId, direction }),
   updateSkill: (id: string, patch: unknown) => ipcRenderer.invoke('skills:update', { id, patch }),
+  recordPractice: (input: unknown) => ipcRenderer.invoke('skills:recordPractice', input),
   onSkillsGrown: (cb: (e: unknown) => void) => {
     const handler = (_e: IpcRendererEvent, data: unknown) => cb(data)
     ipcRenderer.on('skills:grown', handler)

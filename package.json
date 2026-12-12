@@ -12,6 +12,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test:web-skills": "tsx --test scripts/web-skills.test.mts",
     "build:web": "vite build -c vite.web.config.mts && node scripts/inline-web.mjs",
     "preview:web": "vite preview -c vite.web.config.mts",
     "pack": "electron-vite build && electron-builder --win"
@@ -23,9 +24,12 @@
       "output": "release"
     },
     "files": [
-      "out/**/*"
+      "out/**/*",
+      "build/icon.ico",
+      "build/icon.png"
     ],
     "win": {
+      "executableName": "FollowEveryday",
       "target": [
         "nsis",
         "portable"
@@ -42,10 +46,12 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "three": "^0.187.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"

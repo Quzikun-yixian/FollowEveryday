@@ -4,8 +4,9 @@
 import type { SkillNode, SkillTree } from '../../../../shared/types'
 import { skillLevel } from '../../../../shared/types'
 
-/** 领域配色，按领域序号取（8 色与 MAX_ROOTS 对齐，避免 7–8 个领域时撞色） */
-const DOMAIN_COLORS = ['#4a7457', '#a3624e', '#967135', '#4c7485', '#7f6080', '#747848', '#3c7a7c', '#9c5a74']
+/** 领域配色，按领域序号取（12 色，避免 8–12 个领域时撞色） */
+const DOMAIN_COLORS = ['#4a7457', '#a3624e', '#967135', '#4c7485', '#7f6080', '#747848', '#3c7a7c', '#9c5a74',
+  '#5f6f2e', '#2f6b8f', '#b07a2a', '#6b4f8a']
 /** 中心到第一层的距离，之后每深一层加这么多 */
 const R0 = 102
 const R_STEP = 91
@@ -334,10 +335,16 @@ export function buildLayout(tree: SkillTree): TreeLayout {
     cursor += span
   }
 
+  // 领域或叶子多时按比例放大半径，让所有分枝同屏展示也不拥挤。
+  const totalLeaves = roots.reduce((s, r) => s + (leafCounts.get(r) ?? 1), 0)
+  const spread = Math.max(1, roots.length / 6, totalLeaves / 24)
+  const r0 = Math.round(R0 * (1 + (spread - 1) * 0.48))
+  const rStep = Math.round(R_STEP * (1 + (spread - 1) * 0.38))
+
   const raw: LayoutNode[] = visible.map((node) => {
     const depth = depthOf.get(node.id)!
     const angle = angleOf.get(node.id)!
-    const r = R0 + (depth - 1) * R_STEP
+    const r = r0 + (depth - 1) * rStep
     const domainId = domainOf.get(node.id)!
     const level = skillLevel(node.xp)
     const color = DOMAIN_COLORS[roots.indexOf(domainId) % DOMAIN_COLORS.length]
@@ -370,7 +377,7 @@ export function buildLayout(tree: SkillTree): TreeLayout {
   resolveLabels(raw)
 
   const maxDepth = raw.reduce((m, n) => Math.max(m, n.depth), 1)
-  const rings = Array.from({ length: maxDepth }, (_, i) => R0 + i * R_STEP)
+  const rings = Array.from({ length: maxDepth }, (_, i) => r0 + i * rStep)
 
   // 内容边界：所有节点、叶子与标签
   let minX = -160

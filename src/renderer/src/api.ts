@@ -6,9 +6,9 @@ import type {
   Project,
   ProjectFileStats,
   Report,
-  SkillGrowthEvent,
-  SkillTree
+  SkillGrowthEvent
 } from '../../shared/types'
+import type { PracticeInput, SkillUpdatePatch, WebTree } from '../../shared/skills/hierarchy'
 import { mockApi } from './mock/api'
 import { isDemoMode } from './demoMode'
 
@@ -66,12 +66,13 @@ const desktopApi = {
   onReportError: (cb: (e: StreamEvent) => void): (() => void) => f().onReportError(cb),
 
   // 技能树
-  getSkillTree: (): Promise<SkillTree> => f().getSkillTree(),
-  regrowSkillTree: (): Promise<SkillTree> => f().regrowSkillTree(),
-  reorganizeSkillTree: (): Promise<SkillTree> => f().reorganizeSkillTree(),
-  moveSkill: (id: string, parentId: string | null): Promise<SkillTree> => f().moveSkill(id, parentId),
-  updateSkill: (id: string, patch: { name?: string; archived?: boolean }): Promise<SkillTree> =>
-    f().updateSkill(id, patch),
+  getSkillTree: (): Promise<WebTree> => f().getSkillTree(),
+  regrowSkillTree: (): Promise<WebTree> => f().regrowSkillTree(),
+  reorganizeSkillTree: (): Promise<WebTree> => f().reorganizeSkillTree(),
+  moveSkill: (id: string, parentId: string | null, direction?: string): Promise<WebTree> =>
+    f().moveSkill(id, parentId, direction),
+  updateSkill: (id: string, patch: SkillUpdatePatch): Promise<WebTree> => f().updateSkill(id, patch),
+  recordPractice: (input: PracticeInput): Promise<{ tree: WebTree; id: string }> => f().recordPractice(input),
   onSkillsGrown: (cb: (e: SkillGrowthEvent) => void): (() => void) => f().onSkillsGrown(cb)
 }
 

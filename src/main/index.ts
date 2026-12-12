@@ -1,5 +1,6 @@
 // 应用入口：窗口、生命周期、提醒调度、冒烟测试
-import { app, BrowserWindow, Notification, shell } from 'electron'
+import { app, BrowserWindow, nativeImage, Notification, shell } from 'electron'
+import { existsSync } from 'fs'
 import { join } from 'path'
 import { registerIpc } from './ipc'
 import { state } from './state'
@@ -12,7 +13,24 @@ let reminderTimer: NodeJS.Timeout | null = null
 // 开发态也使用正式应用名，保证 userData 目录一致
 app.setName('每日迹 FollowEveryday')
 
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const candidates = [
+    join(app.getAppPath(), 'build/icon.ico'),
+    join(__dirname, '../../build/icon.ico'),
+    join(app.getAppPath(), 'build/icon.png'),
+    join(__dirname, '../../build/icon.png')
+  ]
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      const img = nativeImage.createFromPath(p)
+      if (!img.isEmpty()) return img
+    }
+  }
+  return undefined
+}
+
 function createWindow(): void {
+  const icon = resolveAppIcon()
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 880,
@@ -22,6 +40,7 @@ function createWindow(): void {
     autoHideMenuBar: true,
     backgroundColor: '#f7f7f3',
     title: '每日迹 · FollowEveryday',
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
