@@ -1,0 +1,232 @@
+.ws-landscape:has(.cinema) {
+  background: #fbfcf8;
+  isolation: auto;
+}
+.ws-landscape:has(.cinema) .st-toolbar {
+  padding: 10px 14px;
+}
+.grove.cinema {
+  background: #273b38;
+}
+.grove.cinema::before {
+  display: none;
+}
+.grove.cinema canvas {
+  mask-image: none;
+}
+.grove.cinema.panorama {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh !important;
+  z-index: 9999;
+}
+.cinema .grove-guides {
+  opacity: 0.78;
+}
+.cinema .grove-tag {
+  background: #142825ce;
+  border: 1px solid #f8f4df6b;
+  border-radius: 20px;
+  color: #fffdf4;
+  font-weight: 550;
+  box-shadow: 0 3px 14px #0b141c36;
+  backdrop-filter: blur(9px);
+}
+.cinema .grove-tag svg {
+  color: #f3dda7;
+}
+.cinema .grove-tag.quiet {
+  border: 1px dashed #f8d28e;
+  color: #ffe0a3;
+}
+.cinema .grove-tag.quiet:not([aria-pressed='true']) svg {
+  color: #ffd181;
+}
+.cinema .grove-tag:is(:hover, :focus-visible, .is-found, [aria-pressed='true']) {
+  color: #1d382d;
+  background: #fffcf1;
+  border: 1px solid #f9e3aa;
+  box-shadow: 0 0 0 3px #fff6c340;
+}
+.cinema .grove-tag:is(:hover, :focus-visible, .is-found, [aria-pressed='true']) svg {
+  color: #805621;
+}
+.cinema .grove-return {
+  bottom: 14px;
+  left: 14px;
+  background: #152424cb;
+  border: 1px solid #ffffff50;
+  color: #fff;
+}
+.canopy-dock {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  color: #fffdf4;
+  max-width: calc(100% - 14px);
+}
+.canopy-actions,
+.canopy-options {
+  background: #102425d9;
+  box-shadow: 0 6px 26px #05141338;
+  border: 1px solid #fffbdb54;
+  backdrop-filter: blur(16px);
+  border-radius: 21px;
+}
+.canopy-actions,
+.canopy-dock button,
+.canopy-title {
+  display: flex;
+  align-items: center;
+}
+.canopy-actions {
+  padding: 3px 5px;
+  gap: 1px;
+  justify-content: center;
+}
+.canopy-dock button {
+  border-radius: 17px;
+  padding: 7px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: inherit;
+  font-size: 12px;
+  background: none;
+  border: none;
+  white-space: nowrap;
+}
+.canopy-actions button:has(span) {
+  padding-inline: 10px;
+}
+.canopy-actions svg {
+  color: #fff4d8;
+  flex-shrink: 0;
+}
+.canopy-actions i {
+  background: #fff4d84d;
+  width: 1px;
+  height: 15px;
+  margin-inline: 4px;
+}
+.canopy-dock button:is(:hover, :focus-visible, [aria-expanded='true'], [aria-pressed='true']) {
+  background: #fff6db25;
+}
+.canopy-options {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  width: min(370px, 94cqw);
+  border-radius: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px;
+}
+.canopy-title {
+  justify-content: space-between;
+  padding: 0 3px 5px 7px;
+  font-size: 13px;
+}
+.canopy-swatches {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.canopy-swatches button {
+  position: relative;
+  flex-direction: column;
+  border-radius: 9px;
+  padding: 7px 3px;
+}
+.canopy-swatches i {
+  display: block;
+  width: calc(100% - 4px);
+  height: 38px;
+  border-radius: 6px;
+  position: relative;
+  overflow: hidden;
+}
+.canopy-swatches.scene i::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  clip-path: polygon(0 56%, 18% 41%, 50% 85%, 73% 58%, 83% 72%, 100% 47%, 100% 100%, 0 100%);
+}
+.canopy-swatches i em {
+  position: absolute;
+  left: 58%;
+  top: 27%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.canopy-swatches.skin i {
+  width: 33px;
+  height: 33px;
+  border-radius: 65% 12% 65% 24%;
+}
+.canopy-swatches button > svg {
+  position: absolute;
+  right: 5px;
+  top: 6px;
+  border-radius: 50%;
+  background: #153632;
+  padding: 1px;
+}
+@container (max-width:640px) {
+  .cinema .grove-return {
+    bottom: 58px;
+    left: 8px;
+  }
+  .canopy-actions button {
+    gap: 4px;
+    padding: 6px;
+  }
+  .canopy-actions button:has(span) {
+    padding: 6px;
+  }
+  .canopy-dock {
+    bottom: 7px;
+  }
+}
+@container (max-width:315px) {
+  .canopy-actions button svg {
+    width: 14px;
+  }
+  .canopy-actions button:has(span) svg {
+    display: none;
+  }
+  .canopy-dock button {
+    font-size: 11px;
+  }
+}
+.panorama.clean .canopy-dock {
+  transition: opacity 0.4s;
+}
+.panorama.clean.resting .canopy-dock:not(:hover, :has(:focus-visible), :has(.canopy-options)) {
+  opacity: 0;
+}
+.panorama.clean.resting canvas {
+  cursor: none;
+}
+@container (max-width: 360px) {
+  .canopy-swatches button {
+    padding-inline: 0;
+    font-size: 11px;
+  }
+}
+@container (max-width: 265px) {
+  .canopy-swatches {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .canopy-actions button {
+    padding-inline: 3px;
+  }
+  .canopy-actions button:has(span) {
+    padding-inline: 4px;
+  }
+}

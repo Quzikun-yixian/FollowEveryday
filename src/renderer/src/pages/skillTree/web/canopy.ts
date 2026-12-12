@@ -5,6 +5,8 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildModel } from './treeModel'
 import { leafAssets } from './leaves'
+import type { createWorld } from './studio/world'
+import type { Look } from './studio/styles'
 import type { Index } from './projection'
 
 export interface Marker {
@@ -49,18 +51,19 @@ export function placeMarkers(points: { id: string; x: number; y: number }[], w: 
 
 export function createCanopy(
   canvas: HTMLCanvasElement, index: Index,
-  onView: (markers: Marker[], zoom: number) => void
+  onView: (markers: Marker[], zoom: number) => void,
+  studio?: { create: typeof createWorld; look: Look }
 ) {
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true })
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: !studio })
   if (!gl) return null
-  const renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  const renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: !studio })
+  renderer.setPixelRatio(Math.min(devicePixelRatio, studio ? 1.6 : 2))
   const scene = new Scene()
   const camera = new OrthographicCamera(-5, 5, 5, -5, .1, 80)
   const home = new Vector3(0, homeY(index), 0)
   const controls = new OrbitControls(camera, canvas)
   controls.minPolarAngle = .48
-  controls.maxPolarAngle = Math.PI * .55
+  controls.maxPolarAngle = studio ? 1.55 : Math.PI * .55
   controls.minZoom = .6
   controls.maxZoom = 4
   controls.zoomSpeed = .8
@@ -70,11 +73,12 @@ export function createCanopy(
   const rim = new DirectionalLight(0xfff1c9, 1.45)
   rim.position.set(3, 4, -5)
   let currentIndex = index
-  const assets = leafAssets()
-  let model = buildModel(currentIndex, assets)
-  let group = model.group
-  let anchors = model.anchors
-  scene.add(group, sun, rim, new HemisphereLight(0xf6fff0, 0xe1dacd, 2.03))
+  const ambient = new HemisphereLight(0xf6fff0, 0xe1dacd, 2.03)
+  const world = studio?.create(renderer,scene,sun,rim,ambient,studio.look)
+  const assets = world ? undefined : leafAssets()
+  const makeModel = () => world ? world.model(currentIndex) : buildModel(currentIndex, assets)
+  let {group, anchors} = makeModel()
+  scene.add(group, sun, rim, ambient)
 
   let w = 1, h = 1
   let focus = ''
@@ -89,6 +93,7 @@ export function createCanopy(
 
   // 盆栽矮小，重心下移让整只陶土花盆完整落在画面内；主树随领域增多略微上移视点中心。
   function homeY(idx: Index) {
+    if (studio) return idx.bonsai ? 2.9 : idx.roots.length ? 5.12 + Math.min(1, Math.max(0, idx.roots.length - 6) * .14) : 1.95
     return idx.bonsai ? 2.45 : idx.roots.length ? 5.01 + Math.min(1.1, Math.max(0, idx.roots.length - 6) * 0.16) : 1.95
   }
 
@@ -110,12 +115,30 @@ export function createCanopy(
     g.clear()
   }
 
-  // 空闲时没有动画循环。高频输入、ResizeObserver 与镜头过渡共用下一帧。
-  function render() {
-    if (frame || !ready) return
-    frame = requestAnimationFrame(() => {
+  // Ambient frames bypass React. Stop drawing when the tab or canvas is hidden.
+  let animation = 0, previous = 0, visible = true, moved = false
+  let interval = 1000 / 24
+  function render(cameraMoved = true) {
+    moved ||= cameraMoved
+    window.clearTimeout(animation)
+    if (frame || !ready || (world && (!visible || document.hidden))) return
+    frame = requestAnimationFrame((now) => {
       frame = 0
-      renderer.render(scene, camera)
+      if (world && !world.readyForFrame()) {
+        animation = window.setTimeout(() => render(false), 16)
+        return
+      }
+      const elapsed = now - previous
+      previous = now
+      if (world) world.draw(camera, elapsed / 1000)
+      else renderer.render(scene, camera)
+      if (world?.animated() && visible && !document.hidden) {
+        // Back off on software WebGL without limiting camera input.
+        if (!moved && elapsed > interval * 2) interval = Math.min(140, interval + 12)
+        animation = window.setTimeout(() => render(false), Math.max(4,interval-(performance.now()-now)-9))
+      }
+      if (!moved) return
+      moved = false
       const points = labels.map((id, idx) => {
         const direct = anchors.get(id)
         const base = direct ?? anchors.get(focus)
@@ -131,14 +154,17 @@ export function createCanopy(
         point.project(camera)
         return { id, x: (point.x + 1) * w / 2, y: (1 - point.y) * h / 2 }
       }).filter((p): p is { id: string; x: number; y: number } => !!p)
-      onView(placeMarkers(points, w, h, !!focus), Math.round(camera.zoom * 100))
+      const reserve = world && w <= 640 ? 52 : 0
+      onView(placeMarkers(points, w, h - reserve, !!focus), Math.round(camera.zoom * 100))
     })
   }
   function resize() {
     w = canvas.clientWidth
     h = canvas.clientHeight
     if (!w || !h) return
-    const scale = (currentIndex.roots.length ? 1 : 2) * Math.min(w / (w < 500 ? 12.85 : 13.45), h / 12.28)
+    const scale = world ? Math.min(w / (currentIndex.bonsai ? 10.7 : !currentIndex.roots.length ? 6.8 : w<500 ? 12.5 : 13.8),
+      h / (currentIndex.bonsai ? 10.35 : !currentIndex.roots.length ? 6 : 13.36 + Math.min(2, Math.max(0,currentIndex.roots.length-6)*.28))) :
+      (currentIndex.roots.length ? 1 : 2) * Math.min(w / (w < 500 ? 12.85 : 13.45), h / 12.28)
       * (currentIndex.bonsai ? 1.06
         : currentIndex.roots.length > 6 ? Math.max(0.82, 1 - (currentIndex.roots.length - 6) * 0.04) : 1)
     camera.left = -w / scale / 2
@@ -179,7 +205,7 @@ export function createCanopy(
     }
     introDone = true
     const closeUp = !!id
-    const center = closeUp ? anchors.get(id)!.clone().add(new Vector3(0, -.24, 0)) : home
+    const center = closeUp && anchors.has(id) ? anchors.get(id)!.clone().add(new Vector3(0, -.24, 0)) : home
     const target = controls.target.clone()
     const startZoom = camera.zoom
     const endZoom = !closeUp ? 1 : currentIndex.byId.get(id)?.node.depth === 2 ? 2.42 : currentIndex.roots.length < 3 ? 1.38 : 1.84
@@ -223,7 +249,10 @@ export function createCanopy(
       const hit = marked.has(part.name)
       const material = (part as Mesh).material as MeshLambertMaterial
       const dim = (!!matches || hasHit) && !hit
-      material.color.setHex(dim ? 0x87968b : 0xffffff)
+      if (world) {
+        material.userData.albedo ??= material.color.clone()
+        material.color.copy(material.userData.albedo).multiplyScalar(dim ? .36 : hit ? 1.18 : 1)
+      } else material.color.setHex(dim ? 0x87968b : 0xffffff)
       material.emissive.setHex(dim ? 0x151e18 : hit ? 0x080600 : 0)
     }
     render()
@@ -237,18 +266,38 @@ export function createCanopy(
     home.set(0, homeY(nextIndex), 0)
     const nextKey = structureKey(nextIndex)
     if (nextKey !== currentKey) {
-      scene.remove(group)
-      disposeGroup(group)
-      model = buildModel(nextIndex, assets)
-      group = model.group
-      anchors = model.anchors
       currentKey = nextKey
-      scene.add(group)
-      if (focus && !anchors.has(focus)) focus = ''
-      highlight(lastActive, lastMatches)
+      rebuild()
     }
-    if ((nextIndex.roots.length > 0) !== hadRoots || nextIndex.bonsai !== bonsaiBefore) resize()
+    if (world || (nextIndex.roots.length > 0) !== hadRoots || nextIndex.bonsai !== bonsaiBefore) resize()
     else render()
+  }
+
+  function rebuild() {
+    scene.remove(group)
+    disposeGroup(group)
+    const model = makeModel()
+    group = model.group
+    anchors = model.anchors
+    scene.add(group)
+    if (focus && !anchors.has(focus)) focus = ''
+    highlight(lastActive,lastMatches)
+  }
+
+  function setLook(next: Look) {
+    if (world?.change(next)) {
+      const previous = anchors.get(focus)
+      stop()
+      rebuild()
+      const anchor = anchors.get(focus)
+      if (previous && anchor) {
+        const delta = anchor.clone().sub(previous)
+        camera.position.add(delta)
+        controls.target.add(delta)
+        controls.update()
+      }
+    }
+    render()
   }
 
   function zoom(factor: number) {
@@ -273,18 +322,33 @@ export function createCanopy(
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   resize()
-  controls.addEventListener('change', render)
+  const redraw = () => render()
+  const visibility = world && new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting
+    redraw()
+  })
+  visibility?.observe(canvas)
+  if (world) {
+    document.addEventListener('visibilitychange', redraw)
+    world.motion.addEventListener('change', redraw)
+  }
+  controls.addEventListener('change', redraw)
   controls.addEventListener('start', stop)
 
   function dispose() {
     stop()
     cancelAnimationFrame(frame)
     observer.disconnect()
+    visibility?.disconnect()
+    window.clearTimeout(animation)
+    document.removeEventListener('visibilitychange', redraw)
+    world?.motion.removeEventListener('change', redraw)
     controls.dispose()
     disposeGroup(group)
-    assets.geometry.dispose()
-    assets.map.dispose()
+    world?.dispose()
+    assets?.geometry.dispose()
+    assets?.map.dispose()
     renderer.dispose()
   }
-  return { frameBranch, setIndex, zoom, highlight, pick, dispose }
+  return { frameBranch, setIndex, setLook, zoom, highlight, pick, dispose }
 }

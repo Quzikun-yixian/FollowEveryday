@@ -2,6 +2,10 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ArrowLeft, Leaf, Maximize2, Minus, Plus, Sprout } from 'lucide-react'
 import { createCanopy, type Marker } from './canopy'
+import './studio/studio.css'
+import { Dress } from './studio/Dress'
+import { createWorld } from './studio/world'
+import { lookKey, readLook } from './studio/styles'
 import { branchOf } from './branches'
 import type { Index, View } from './projection'
 
@@ -22,7 +26,49 @@ export default function Tree3D({ view, index, toolbar, selected, hover, matches,
   const viewer = useRef<ReturnType<typeof createCanopy>>(null)
   const down = useRef<{ x: number; y: number } | null>(null)
   const [projection, setView] = useState<{ labels: Marker[]; zoom: number }>({ labels: [], zoom: 100 })
-  const labels = projection.labels.filter((p) => view.ids.includes(p.id))
+  const [look, setLook] = useState(readLook)
+  const [expanded,setExpanded] = useState(false)
+  const [hidden,hide] = useState(false)
+  const before = useRef(false)
+  const restoring = () => { setExpanded(false); hide(before.current) }
+  useLayoutEffect(() => {
+    if (!expanded) return
+    const el = canvas.current!.parentElement!
+    let idle = 0
+    const wake = () => {
+      window.clearTimeout(idle)
+      el.classList.remove('resting')
+      idle = window.setTimeout(() => el.classList.add('resting'), 2600)
+    }
+    wake()
+    el.addEventListener('pointermove', wake)
+    el.addEventListener('pointerdown', wake)
+    const escape = (e:KeyboardEvent) => { if (e.key === 'Escape' && !document.fullscreenElement) restoring() }
+    const change = () => { if (!document.fullscreenElement) restoring() }
+    document.addEventListener('fullscreenchange',change)
+    document.addEventListener('keydown',escape)
+    return () => {
+      window.clearTimeout(idle)
+      el.classList.remove('resting')
+      el.removeEventListener('pointermove',wake)
+      el.removeEventListener('pointerdown',wake)
+      document.removeEventListener('fullscreenchange',change)
+      document.removeEventListener('keydown',escape)
+    }
+  },[expanded])
+  function expand() {
+    if (expanded) {
+      if(document.fullscreenElement) void document.exitFullscreen()
+      restoring()
+    } else {
+      before.current = hidden
+      hide(true)
+      onHover(null)
+      setExpanded(true)
+      void canvas.current?.parentElement?.requestFullscreen?.().catch(()=>{ /* In-window fallback */ })
+    }
+  }
+  const labels = hidden ? [] : projection.labels.filter((p) => view.ids.includes(p.id))
   const zoom = projection.zoom
   const [reset, setReset] = useState(0)
   // 盆栽根层框住整盆；进入方向后再拉近到该方向。
@@ -38,7 +84,8 @@ export default function Tree3D({ view, index, toolbar, selected, hover, matches,
     const el = canvas.current!
     el.addEventListener('webglcontextlost', onUnavailable)
     try {
-      viewer.current = createCanopy(el, initialIndex.current, (labels, zoom) => setView({ labels, zoom }))
+      viewer.current = createCanopy(el, initialIndex.current, (labels, zoom) => setView({ labels, zoom }),
+        { create: createWorld, look })
       if (!viewer.current) onUnavailable()
     } catch (error) {
       console.warn('3D 视图初始化失败', error)
@@ -74,14 +121,14 @@ export default function Tree3D({ view, index, toolbar, selected, hover, matches,
         <button className="st-zoom-btn st-zoom-reset" aria-label="复位视图" title="复位视图" onClick={() => setReset((v) => v + 1)}><Maximize2 size={15} /></button>
       </div>
     </div>
-    <div className="grove" role="group" aria-label="三维技能树">
-      <div className="grove-orbit" aria-hidden="true" />
+    <div className={'grove cinema' + (expanded ? ' panorama' : '') + (hidden ? ' clean' : '')} role="group" aria-label="三维技能树">
       <canvas ref={canvas} aria-label="拖动旋转技能树，滚轮缩放，也可以直接选择枝条标签" className={hoveringCanvas ? 'is-hovering' : undefined}
         onPointerDown={(e) => {
           down.current = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null
           dragging.current = e.buttons !== 0
         }}
         onPointerMove={(e) => {
+          if (hidden) return
           const p = down.current
           if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) down.current = null
           if (e.buttons !== 0 || e.pointerType !== 'mouse') {
@@ -113,7 +160,7 @@ export default function Tree3D({ view, index, toolbar, selected, hover, matches,
         onPointerCancel={() => { down.current = null; dragging.current = false }}
         onPointerUp={(e) => {
           dragging.current = false
-          if (down.current && viewer.current) {
+          if (!hidden && down.current && viewer.current) {
             // 投影标记可能落在前方的另一簇叶子上，优先选中标记所指的分枝。
             const box = e.currentTarget.getBoundingClientRect()
             const marker = view.parent.node.depth < 2 && labels.find((p) => Math.hypot(e.clientX - box.left - p.x, e.clientY - box.top - p.y) <= 12)
@@ -148,7 +195,12 @@ export default function Tree3D({ view, index, toolbar, selected, hover, matches,
           <Icon size={16} strokeWidth={2} /><span>{node.node.name}</span>
         </button>
       })}
-      {focus && <button className="grove-return"
+      <Dress look={look} onChange={(next) => {
+        setLook(next)
+        viewer.current?.setLook(next)
+        try { localStorage.setItem(lookKey, JSON.stringify(next)) } catch { /* Session only */ }
+      }} labels={!hidden} toggleLabels={() => { hide((v) => !v); onHover(null) }} expanded={expanded} expand={expand} />
+      {focus && !hidden && <button className="grove-return"
         onClick={() => onSelect(view.parent.node.depth === 1 || (index.bonsai && view.parent.parentId === index.activePot)
           ? null : view.parent.parentId)}>
         <ArrowLeft size={14} />{view.parent.node.depth === 1 ? '全部领域'
